@@ -3,6 +3,13 @@ use crate::utils::hash::{hash_password, verify_password};
 use crate::utils::validate;
 use anyhow::{Result, bail};
 use rusqlite::OptionalExtension;
+use std::sync::LazyLock;
+
+/// Hash used when a username has no stored password. Verifying against it costs
+/// the same as a real password check, so login latency does not reveal whether
+/// the account exists.
+static DUMMY_HASH: LazyLock<String> =
+    LazyLock::new(|| hash_password("liwan-unknown-user-dummy-password").expect("hash a constant password"));
 
 #[derive(Clone)]
 pub struct LiwanUsers {
@@ -19,8 +26,14 @@ impl LiwanUsers {
         let username = username.to_lowercase();
         let conn = self.pool.get()?;
         let mut stmt = conn.prepare("select password_hash from users where username = ?")?;
-        let hash: Option<String> = stmt.query_row([username], |row| row.get(0))?;
-        Ok(hash.is_some_and(|hash| verify_password(password, &hash).is_ok()))
+        let hash: Option<String> =
+            stmt.query_row([username], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+
+        // Run the same password verification for known and unknown usernames.
+        // Skipping the KDF for unknown users leaks their absence through timing.
+        let stored = hash.as_deref().unwrap_or(DUMMY_HASH.as_str());
+        let verified = verify_password(password, stored).is_ok();
+        Ok(hash.is_some() && verified)
     }
 
     /// Get a user by username

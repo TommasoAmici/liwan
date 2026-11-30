@@ -55,6 +55,21 @@ async fn test_login() -> Result<()> {
 }
 
 #[tokio::test]
+async fn check_login_handles_unknown_username() -> Result<()> {
+    let app = common::app();
+    app.users.create("known", "correct-password", UserRole::User)?;
+
+    // A missing username is a failed login, not a query error. The handler
+    // verifies a dummy hash for it instead of skipping the KDF, which would
+    // leak account existence through response time.
+    assert!(!app.users.check_login("unknown", "wrong-password")?);
+    assert!(!app.users.check_login("known", "wrong-password")?);
+    assert!(!app.users.check_login("known", "liwan-unknown-user-dummy-password")?);
+    assert!(app.users.check_login("known", "correct-password")?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_setup() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();
