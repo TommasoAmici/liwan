@@ -131,7 +131,7 @@ export const UtmTagDialog = ({
 	);
 
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange} title={tag ? "Edit UTM tag" : "New UTM tag"} autoOverflow>
+		<Dialog open={open} onOpenChange={onOpenChange} title={tag ? "Edit UTM tag" : "New UTM tag"}>
 			<form onSubmit={submit} className={styles.form}>
 				<label>
 					Name

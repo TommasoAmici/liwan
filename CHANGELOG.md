@@ -18,6 +18,20 @@ Since this is not a library, this changelog focuses on the changes that are rele
 
 ## [Unreleased]
 
+### Features
+
+- Manage your display name, see and revoke signed-in sessions, and delete your
+  account from the settings.
+- Set `duckdb.checkpoint_threshold` (`LIWAN_DUCKDB_CHECKPOINT_THRESHOLD`) to
+  checkpoint automatically when the write-ahead log reaches a size, and set
+  `duckdb.temp_directory` (`LIWAN_DUCKDB_TEMP_DIRECTORY`) and
+  `duckdb.max_temp_directory_size` (`LIWAN_DUCKDB_MAX_TEMP_DIRECTORY_SIZE`) to
+  choose where large queries spill to disk.
+
+### Bug Fixes
+
+- Opening settings and project dashboards no longer flashes a loading state.
+
 ### Security
 
 - A project you are not allowed to see now returns the same "not found" page as

@@ -62,7 +62,7 @@ pub fn classify(header: &str) -> Option<UserAgent> {
     entry.client()
 }
 
-fn parse(header: &str) -> UserAgent {
+pub(crate) fn parse(header: &str) -> UserAgent {
     let (ua, os, device) = PARSER.extract(header);
     UserAgent {
         device_family: device.map(|d| d.device.to_string()),

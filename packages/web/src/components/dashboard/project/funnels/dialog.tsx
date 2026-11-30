@@ -123,7 +123,6 @@ export const FunnelDialog = ({
 			onOpenChange={onOpenChange}
 			title={funnel ? "Edit funnel" : "New funnel"}
 			className={styles.editorDialog}
-			autoOverflow
 		>
 			<form onSubmit={submit} className={styles.form}>
 				<label>

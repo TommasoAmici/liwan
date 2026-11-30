@@ -16,6 +16,13 @@ pub struct LiwanUsers {
     pool: SqlitePool,
 }
 
+/// Account details for the user list.
+pub struct ListedUser {
+    pub username: String,
+    pub display_name: String,
+    pub role: models::UserRole,
+}
+
 impl LiwanUsers {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
@@ -36,6 +43,22 @@ impl LiwanUsers {
         Ok(hash.is_some() && verified)
     }
 
+    /// Return the effective display name and whether the user has a local password.
+    pub(crate) fn account_details(&self, username: &str) -> Result<(String, bool)> {
+        Ok(self.pool.get()?.query_row(
+            "select coalesce(display_name, provider_display_name, username), password_hash is not null
+             from users where username = ?",
+            [username],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
+
+    /// Set a display name, or clear it to use the account's default.
+    pub(crate) fn set_display_name(&self, username: &str, display_name: Option<&str>) -> Result<()> {
+        self.pool.get()?.execute("update users set display_name = ? where username = ?", (display_name, username))?;
+        Ok(())
+    }
+
     /// Get a user by username
     pub fn get(&self, username: &str) -> Result<models::User> {
         let username = username.to_lowercase();
@@ -52,17 +75,18 @@ impl LiwanUsers {
     }
 
     /// Get all users
-    pub fn all(&self) -> Result<Vec<models::User>> {
+    pub fn all(&self) -> Result<Vec<ListedUser>> {
         let conn = self.pool.get()?;
-        let mut stmt = conn.prepare("select username, role from users")?;
+        let mut stmt =
+            conn.prepare("select username, coalesce(display_name, provider_display_name, username), role from users")?;
         let users = stmt.query_map([], |row| {
-            Ok(models::User {
-                username: row.get("username")?,
-                role: row.get::<_, String>("role")?.try_into().unwrap_or_default(),
-                access: models::Access::default(),
+            Ok(ListedUser {
+                username: row.get(0)?,
+                display_name: row.get(1)?,
+                role: row.get::<_, String>(2)?.try_into().unwrap_or_default(),
             })
         })?;
-        Ok(users.collect::<Result<Vec<models::User>, rusqlite::Error>>()?)
+        Ok(users.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Create a new user
@@ -155,15 +179,22 @@ impl LiwanUsers {
         Ok(true)
     }
 
-    /// Delete a user
-    pub fn delete(&self, username: &str) -> Result<()> {
+    /// Delete a user, unless they are the last administrator.
+    pub fn delete(&self, username: &str) -> Result<bool> {
         let username = username.to_lowercase();
         let mut conn = self.pool.get()?;
         let transaction = conn.transaction()?;
-        transaction.execute("delete from sessions where username = ?", [&username])?;
+        let deleted = transaction.execute(
+            "delete from users where username = ?1 and
+             (role != 'admin' or exists(select 1 from users where role = 'admin' and username != ?1))",
+            [&username],
+        )?;
+        if deleted == 0 {
+            return Ok(false);
+        }
+        transaction.execute("delete from sessions where lower(username) = ?", [&username])?;
         transaction.execute("delete from team_users where username = ?", [&username])?;
-        transaction.execute("delete from users where username = ?", [&username])?;
         transaction.commit()?;
-        Ok(())
+        Ok(true)
     }
 }
