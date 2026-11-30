@@ -29,7 +29,7 @@ use crate::app::{
     models::{Event, EventExit},
 };
 use crate::utils::ip_headers::should_trust_proxy_headers;
-use crate::web::webext::serve;
+use crate::web::webext::{DEFAULT_CONTENT_SECURITY_POLICY, serve};
 
 pub use session::MaybeSessionId;
 
@@ -172,12 +172,8 @@ pub fn router(app: Arc<Liwan>, queues: EventQueues) -> Result<(axum::Router<()>,
             HeaderValue::from_static("nosniff"),
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
-            header::X_XSS_PROTECTION,
-            HeaderValue::from_static("1; mode=block"),
-        ))
-        .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'self' data: 'unsafe-inline'; img-src 'self' data: https://*"),
+            HeaderValue::from_static(DEFAULT_CONTENT_SECURITY_POLICY),
         ))
         .layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static("permissions-policy"),

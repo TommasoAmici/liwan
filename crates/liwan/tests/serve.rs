@@ -14,6 +14,14 @@ async fn pages_render_once_with_a_stable_etag() -> Result<()> {
     assert!(body.contains("baseUrl"), "the config placeholder was not replaced");
     assert!(!body.contains("__LIWAN_CONFIG__"));
 
+    let csp = first.header("content-security-policy").to_str()?;
+    let script_src = csp.split(';').map(str::trim).find(|directive| directive.starts_with("script-src")).unwrap();
+    assert!(script_src.contains("'sha256-"), "inline scripts need a CSP hash: {script_src}");
+    assert!(!script_src.contains("'unsafe-inline'"), "scripts must not allow unsafe-inline: {script_src}");
+    assert!(csp.contains("object-src 'none'"));
+    assert!(csp.contains("frame-ancestors 'none'"));
+    assert!(first.headers().get("x-xss-protection").is_none());
+
     let second = client.get("/").await;
     assert_eq!(second.header("etag").to_str()?, etag);
     assert_eq!(second.text(), body);

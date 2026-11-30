@@ -15,11 +15,14 @@ use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequestParts, Request};
 use axum::response::IntoResponse;
 use axum::{Json, extract};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use bottlecap_tower::{IpLimiterLayer, KeyedLimiter, KeyedLimiterLayer, Quota};
 use http::{Response, StatusCode, header};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 pub type ApiResult<T, E = ApiError> = Result<T, E>;
 
@@ -108,6 +111,50 @@ const CONFIG_PLACEHOLDER: &str = "__LIWAN_CONFIG__";
 const HEAD_HTML_PLACEHOLDER: &str = "<!-- LIWAN_HEAD_HTML -->";
 const FOOTER_LINKS_PLACEHOLDER: &str = "<!-- LIWAN_FOOTER_LINKS -->";
 
+pub(crate) const DEFAULT_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://icons.duckduckgo.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+
+/// Add a hash for every inline script in the rendered page so the dashboard
+/// keeps working without allowing arbitrary inline JavaScript.
+fn content_security_policy(html: &str) -> String {
+    let hashes = inline_script_hashes(html);
+    if hashes.is_empty() {
+        return DEFAULT_CONTENT_SECURITY_POLICY.to_string();
+    }
+    DEFAULT_CONTENT_SECURITY_POLICY.replace("script-src 'self'", &format!("script-src 'self' {}", hashes.join(" ")))
+}
+
+fn inline_script_hashes(html: &str) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let bytes = html.as_bytes();
+    let mut hashes = Vec::new();
+    let mut cursor = 0;
+
+    while let Some(offset) = lower[cursor..].find("<script") {
+        let start = cursor + offset;
+        let Some(tag_end_offset) = lower[start..].find('>') else { break };
+        let tag_end = start + tag_end_offset;
+        let attrs = &lower[start + "<script".len()..tag_end];
+        let body_start = tag_end + 1;
+        let Some(body_end_offset) = lower[body_start..].find("</script") else { break };
+        let body_end = body_start + body_end_offset;
+
+        if !has_src_attribute(attrs) {
+            let digest = Sha256::digest(&bytes[body_start..body_end]);
+            hashes.push(format!("'sha256-{}'", BASE64.encode(digest)));
+        }
+
+        cursor = body_end + "</script".len();
+    }
+
+    hashes.sort();
+    hashes.dedup();
+    hashes
+}
+
+fn has_src_attribute(attrs: &str) -> bool {
+    attrs.split_ascii_whitespace().any(|attr| attr.split('=').next().is_some_and(|name| name == "src"))
+}
+
 fn cache_control(path: &str, is_html: bool) -> &'static str {
     if path.starts_with("_assets/") {
         "public, max-age=31536000, immutable"
@@ -191,37 +238,49 @@ pub(super) async fn serve(
     // its ETag never change during a run. Cache them per page path instead of
     // re-rendering and re-hashing the whole document on every navigation.
     let rendered = if is_html { Some(rendered_html(&path, &content, &state.config)?) } else { None };
-    let hash = match &rendered {
-        Some(entry) => entry.1.clone(),
-        None => crate::utils::encode_hex(&content.metadata.sha256_hash()),
+    let (hash, csp) = match &rendered {
+        Some(entry) => (entry.etag.clone(), Some(entry.csp.clone())),
+        None => (crate::utils::encode_hex(&content.metadata.sha256_hash()), None),
     };
 
     let etag = format!("\"{hash}\"");
-    let builder = Response::builder()
+    let mut builder = Response::builder()
         .header(header::CONTENT_TYPE, mime)
         .header(header::ETAG, etag.as_str())
         .header(header::CACHE_CONTROL, cache_control(&path, is_html));
+    if let Some(csp) = csp {
+        builder = builder.header(header::CONTENT_SECURITY_POLICY, csp);
+    }
 
     if req.headers().get(header::IF_NONE_MATCH).is_some_and(|value| value == etag.as_str()) {
         return Ok(builder.status(StatusCode::NOT_MODIFIED).body(Body::empty()).unwrap());
     }
 
     let body = match rendered {
-        Some(entry) => Body::from(entry.0.clone()),
+        Some(entry) => Body::from(entry.body.clone()),
         None => Body::from(content.data),
     };
 
     Ok(builder.body(body).unwrap())
 }
 
-type RenderedPage = Arc<(Vec<u8>, String)>;
+struct RenderedPage {
+    body: Vec<u8>,
+    etag: String,
+    csp: String,
+}
 
-static RENDERED_HTML: LazyLock<RwLock<HashMap<String, RenderedPage>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+static RENDERED_HTML: LazyLock<RwLock<HashMap<String, Arc<RenderedPage>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// Render an embedded HTML page once per path and config and remember its body
-/// and ETag. The config is part of the key so two apps in one process (tests)
-/// cannot serve each other's rendering.
-fn rendered_html(path: &str, content: &rust_embed::EmbeddedFile, config: &Config) -> Result<RenderedPage, StatusCode> {
+/// Render an embedded HTML page once per path and config and remember its body,
+/// ETag, and CSP. The config is part of the key so two apps in one process
+/// (tests) cannot serve each other's rendering.
+fn rendered_html(
+    path: &str,
+    content: &rust_embed::EmbeddedFile,
+    config: &Config,
+) -> Result<Arc<RenderedPage>, StatusCode> {
     let key = render_key(path, config)?;
     if let Some(entry) = RENDERED_HTML.read().expect("rendered html cache poisoned").get(&key) {
         return Ok(entry.clone());
@@ -252,7 +311,7 @@ fn html_config_json(config: &Config) -> Result<String, StatusCode> {
     })
 }
 
-fn render_html(content: &rust_embed::EmbeddedFile, config: &Config) -> Result<(Vec<u8>, String), StatusCode> {
+fn render_html(content: &rust_embed::EmbeddedFile, config: &Config) -> Result<RenderedPage, StatusCode> {
     let html = std::str::from_utf8(&content.data).map_err(|err| {
         tracing::error!("failed to read embedded HTML as UTF-8: {err}");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -271,8 +330,9 @@ fn render_html(content: &rust_embed::EmbeddedFile, config: &Config) -> Result<(V
             .replace("url(\"/_assets/", &format!("url(\"{base_path}/_assets/"))
     };
     let body = inject_custom_html(body, config);
+    let csp = content_security_policy(&body);
     let hash = blake3::hash(body.as_bytes()).to_hex().to_string();
-    Ok((body.into_bytes(), hash))
+    Ok(RenderedPage { body: body.into_bytes(), etag: hash, csp })
 }
 
 fn footer_links_html(config: &Config) -> String {
@@ -475,6 +535,22 @@ mod tests {
         let empty =
             inject_custom_html(format!("{HEAD_HTML_PLACEHOLDER}{FOOTER_LINKS_PLACEHOLDER}"), &Config::default());
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn csp_hashes_inline_scripts_without_allowing_unsafe_inline_scripts() {
+        let html = r#"<script>alert(1)</script><script src="/app.js"></script><script type="application/json">{"a":1}</script>"#;
+        let csp = content_security_policy(html);
+        let script_src = csp.split(';').map(str::trim).find(|directive| directive.starts_with("script-src")).unwrap();
+
+        assert_eq!(
+            script_src,
+            "script-src 'self' 'sha256-AVq9f1zFei3ZS3WQ8ErYCEJzkF7jPsXOvq5iJ2qX+GI=' 'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI='"
+        );
+        assert!(!script_src.contains("'unsafe-inline'"));
+        assert!(csp.contains("object-src 'none'"));
+        assert!(csp.contains("base-uri 'self'"));
+        assert!(csp.contains("frame-ancestors 'none'"));
     }
 
     fn request(peer_ip: &str) -> http::Request<()> {
