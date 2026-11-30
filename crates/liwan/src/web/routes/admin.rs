@@ -614,7 +614,9 @@ async fn project_handler(
     let resp = tokio::task::spawn_blocking(move || {
         let project = app.projects.get(&project_id).http_status(StatusCode::NOT_FOUND)?;
         if !can_view_project(&project, user.as_ref()) {
-            http_bail!(StatusCode::NOT_FOUND, "Project not found")
+            // Same response as a missing row: a distinct body would let anonymous
+            // callers tell existing non-public projects from absent ones.
+            return Err(StatusCode::NOT_FOUND.into());
         }
         ProjectResponse::new(&app, project).http_err("Failed to get project", StatusCode::INTERNAL_SERVER_ERROR)
     })

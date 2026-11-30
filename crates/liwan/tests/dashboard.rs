@@ -61,6 +61,31 @@ async fn live_visitors_use_their_latest_pageview() -> Result<()> {
 }
 
 #[tokio::test]
+async fn non_public_projects_are_indistinguishable_from_missing_ones() -> Result<()> {
+    let app = common::app();
+    let (queues, _receivers) = common::events();
+    let client = common::TestClient::new(app.clone(), queues);
+    app.seed_database(0)?;
+
+    for path in [
+        "/api/dashboard/project/{}",
+        "/api/dashboard/project/{}/earliest",
+        "/api/dashboard/project/{}/current-visitors",
+        "/api/dashboard/project/{}/utm-tags",
+        "/api/dashboard/project/{}/funnels",
+    ] {
+        let existing = client.get(&path.replace("{}", "private-project")).await;
+        let missing = client.get(&path.replace("{}", "missing-project")).await;
+        existing.assert_status(StatusCode::NOT_FOUND);
+        missing.assert_status(StatusCode::NOT_FOUND);
+        assert_eq!(existing.text(), missing.text(), "{path} leaked a distinct body");
+        assert_eq!(existing.header("content-length"), missing.header("content-length"));
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn graph_preserves_partial_buckets() -> Result<()> {
     let app = common::app();
     let (queues, _receivers) = common::events();

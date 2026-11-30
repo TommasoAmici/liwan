@@ -29,7 +29,9 @@ pub(super) async fn report_project(
     spawn_blocking(move || {
         let project = app.projects.get(&project_id).http_status(StatusCode::NOT_FOUND)?;
         if !can_view_project(&project, user.as_ref()) {
-            http_bail!(StatusCode::NOT_FOUND, "Project not found")
+            // Same response as a missing row: a distinct body would let anonymous
+            // callers tell existing non-public projects from absent ones.
+            return Err(StatusCode::NOT_FOUND.into());
         }
         let entities = app.projects.entity_ids(&project.id).http_status(StatusCode::INTERNAL_SERVER_ERROR)?;
         let display = app.project_settings.get(&project.id).http_status(StatusCode::INTERNAL_SERVER_ERROR)?;
