@@ -9,4 +9,21 @@ merged) into this one.
 | 1 | `LiwanUsers::update` does not lowercase the username, so a mixed-case spelling of an existing account silently changes nothing | `crates/liwan/src/app/core/users.rs` | fixed in `10f8cb3` (rebased) | `tear test tear-bugs/Cargo.toml --test user-case --replay tpbt1_VFBCVAEBsxiADk5zZUMCAAACAAAAAAABAgAAAACRIAv8` |
 | 2 | `LiwanTeams::update` checks member usernames case-sensitively, so an existing user spelled with different case is reported as missing | `crates/liwan/src/app/core/teams.rs` | fixed in `547ac36` (rebased) | `tear test tear-bugs/Cargo.toml --test team-case --replay tpbt1_VFBCVAEB1vbgYTnIFL8CAAADAAAAAAACAwAAAAC6kQkC` |
 | 3 | `LiwanSessions::revoke_user` deletes OAuth tokens with `lower(username) = ?` using the raw argument, so a mixed-case revoke leaves agent tokens active | `crates/liwan/src/app/core/sessions.rs` | fixed in `12f71a7` (rebased) |
-| 4 | `validate_display_name` counts UTF-8 bytes instead of characters, rejecting a 60-character API key name | `crates/liwan/src/app/core/api_keys.rs` | fixed in `fde13df` (rebased) | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
+| 4 | `validate_display_name` counts UTF-8 bytes instead of characters, rejecting a 60-character API key name | `crates/liwan/src/app/core/api_keys.rs` | fixed in `fde13df` (rebased) |
+
+## Confirmed by the CRUD hunter (Rust repro tests in `liwan-hunt-crud`)
+
+| # | Bug | File | Status |
+|---|---|---|---|
+| 5 | `entities.create` rejects duplicate ids in `initial_projects` with an opaque UNIQUE error | `core/entities.rs` | open |
+| 6 | `entities.update_projects` rejects duplicate project ids | `core/entities.rs` | open |
+| 7 | `projects.create` rejects duplicate ids in `initial_entities` | `core/projects.rs` | open |
+| 8 | `projects.update_entities` rejects duplicate entity ids | `core/projects.rs` | open |
+| 9 | `entities.update` reports success for a missing id | `core/entities.rs` | open |
+| 10 | `projects.update` reports success for a missing id | `core/projects.rs` | open |
+| 11 | `entities.delete` / `projects.delete` report success for missing ids | `core/entities.rs`, `core/projects.rs` | open |
+| 12 | `users.update` can demote the last admin, bypassing the delete guard | `core/users.rs` | open |
+| 13 | `entities.delete` leaves per-entity settings in the cache, resurrected on recreation | `core/entities.rs`, `core/settings.rs` | open |
+| 14 | `users.update_password` leaves existing OAuth/MCP tokens valid | `core/users.rs` | open |
+| 15 | onboarding token stays valid after an account is created by another path | `core/onboarding.rs` | open |
+| 16 | `onboarding.complete_setup` holds the mutex across the caller's callback (reentrant deadlock) | `core/onboarding.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
