@@ -6,6 +6,10 @@ publish = false
 
 [workspace]
 
+[[bin]]
+name = "liwan-tear-host-main"
+path = "src/main.rs"
+
 [dependencies]
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 liwan = { path = "../crates/liwan" }
