@@ -967,10 +967,13 @@ impl Test for DedupTest {
         let snap = w.snapshot("app").cloned().unwrap_or(json!({}));
         let entities = strings(&snap, "entities", "entities", "id");
         let projects = strings(&snap, "projects", "projects", "id");
-        let mut choices = vec![
-            Choice::exact(Action::CreateProject { id: "p".into(), visibility: ProjectVisibility::Private }),
-            Choice::exact(Action::CreateEntity { id: "e".into(), projects: vec!["p".into(), "p".into()] }),
-        ];
+        let mut choices = vec![Choice::exact(Action::CreateProject {
+            id: "p".into(),
+            visibility: ProjectVisibility::Private,
+        })];
+        if projects.iter().any(|id| id == "p") {
+            choices.push(Choice::exact(Action::CreateEntity { id: "e".into(), projects: vec!["p".into(), "p".into()] }));
+        }
         if let Some(entity) = entities.first() {
             choices.push(Choice::exact(Action::CreateProjectWithEntities {
                 id: "p".into(),
