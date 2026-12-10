@@ -12,7 +12,7 @@ use liwan::app::models::{
     AccessPermission, AccessScope, ApiKeyExpiration, DataRetention, DisplayOverride, Entity,
     EntityCollectionSettings, FunnelMatch, FunnelStep, Project, ProjectDisplaySettings, ProjectVisibility, UserRole,
 };
-use liwan::app::{Liwan, UtmTagInput};
+use liwan::app::{Liwan, TokenKind, UtmTagInput};
 use liwan::config::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -62,6 +62,8 @@ enum Action {
     CreateSession { id: String, username: String },
     DeleteSession { id: String },
     RevokeUserSessions { username: String },
+    CreateOAuthToken { username: String, hash: String },
+    CheckOAuthToken { hash: String },
     CompleteSetup { token: String },
     ClearSetup,
 }
@@ -306,6 +308,27 @@ fn apply(app: &Liwan, action: Action) -> Value {
         },
         Action::RevokeUserSessions { username } => match app.sessions.revoke_user(&username) {
             Ok(()) => ok(json!(username)),
+            Err(e) => bad(e),
+        },
+        Action::CreateOAuthToken { username, hash } => {
+            let expires = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
+            match app.oauth.create_token(
+                &hash,
+                TokenKind::Access,
+                "client",
+                &username,
+                "session",
+                "scope",
+                "resource",
+                expires,
+            ) {
+                Ok(()) => ok(json!(hash)),
+                Err(e) => bad(e),
+            }
+        }
+        Action::CheckOAuthToken { hash } => match app.oauth.get_token(&hash, TokenKind::Access, jiff::Timestamp::now()) {
+            Ok(Some(_)) => ok(json!(true)),
+            Ok(None) => ok(json!(false)),
             Err(e) => bad(e),
         },
         Action::CompleteSetup { token } => {
@@ -736,6 +759,128 @@ impl Test for UserCaseTest {
     }
 }
 
+struct TeamCaseTest;
+
+impl Test for TeamCaseTest {
+    type State = ();
+    type Action = Action;
+
+    fn info(&self) -> TestInfo {
+        TestInfo {
+            id: "team-case".to_owned(),
+            description: Some("mixed-case member names resolve like lowercase ones".to_owned()),
+            max_steps: Some(4),
+            bug: None,
+            services: None,
+            hosts: vec!["app".to_owned()],
+            concurrency: None,
+            allow_pending: None,
+            processes: None,
+        }
+    }
+
+    fn hosts(&self) -> Hosts {
+        Hosts::new().host("app", AppHost)
+    }
+
+    fn state(&self) {}
+
+    fn choices(&self, _w: &World<'_, Self::State>) -> Vec<Choice<Self::Action>> {
+        vec![
+            Choice::exact(Action::CreateUser { username: "MixedCase".into(), role: UserRole::User }),
+            Choice::exact(Action::CreateTeam { name: "team".into() }),
+            Choice::exact(Action::UpdateTeam { index: 0, name: "team2".into(), users: vec!["MixedCase".into()] }),
+        ]
+    }
+
+    fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
+        w.send("app", action);
+        Ok(())
+    }
+
+    fn reply(&self, w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
+        let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
+        if let Action::UpdateTeam { users, .. } = action {
+            let all_exist = users.iter().all(|name| w.app::<Arc<Liwan>>("app").users.get(&name.to_lowercase()).is_ok());
+            if all_exist && !reply["v"].as_bool().unwrap_or(false) {
+                return Err(fail("update-team-mixed-case", "mixed-case member exists but team update failed"));
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, _w: &World<'_, Self::State>) -> Result<(), Failure> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct OauthState {
+    created: bool,
+    revoked: bool,
+}
+
+struct OauthCaseTest;
+
+impl Test for OauthCaseTest {
+    type State = OauthState;
+    type Action = Action;
+
+    fn info(&self) -> TestInfo {
+        TestInfo {
+            id: "oauth-case".to_owned(),
+            description: Some("revoking a user also revokes their agent tokens".to_owned()),
+            max_steps: Some(4),
+            bug: None,
+            services: None,
+            hosts: vec!["app".to_owned()],
+            concurrency: None,
+            allow_pending: None,
+            processes: None,
+        }
+    }
+
+    fn hosts(&self) -> Hosts {
+        Hosts::new().host("app", AppHost)
+    }
+
+    fn state(&self) -> Self::State {
+        OauthState::default()
+    }
+
+    fn choices(&self, _w: &World<'_, Self::State>) -> Vec<Choice<Self::Action>> {
+        vec![
+            Choice::exact(Action::CreateOAuthToken { username: "alice".into(), hash: "h1".into() }),
+            Choice::exact(Action::RevokeUserSessions { username: "Alice".into() }),
+            Choice::exact(Action::CheckOAuthToken { hash: "h1".into() }),
+        ]
+    }
+
+    fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
+        match &action {
+            Action::CreateOAuthToken { .. } => w.state.created = true,
+            Action::RevokeUserSessions { .. } => w.state.revoked = true,
+            _ => {}
+        }
+        w.send("app", action);
+        Ok(())
+    }
+
+    fn reply(&self, w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
+        let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
+        if let Action::CheckOAuthToken { .. } = action {
+            if w.state.created && w.state.revoked && reply["v"].as_bool().unwrap_or(false) {
+                return Err(fail("token-survives-revoke", "a mixed-case revoke left an agent token active"));
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, _w: &World<'_, Self::State>) -> Result<(), Failure> {
+        Ok(())
+    }
+}
+
 struct SessionTest;
 
 impl Test for SessionTest {
@@ -847,6 +992,8 @@ fn main() {
     let tests: Vec<Box<dyn ErasedTest>> = vec![
         Box::new(CrudTest),
         Box::new(UserCaseTest),
+        Box::new(TeamCaseTest),
+        Box::new(OauthCaseTest),
         Box::new(SessionTest),
         Box::new(OnboardingTest),
     ];
