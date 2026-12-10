@@ -4,8 +4,9 @@ mod db;
 pub mod models;
 pub use core::reports;
 pub use core::{
-    ExternalAuthLogin, ExternalAuthProvider, ExternalAuthSettings, ExternalAuthStart, GroupTeamMapping,
-    LiwanExternalAuth, LiwanFunnels, LiwanUtmTags, UtmTagInput, validate_funnel, validate_utm_tag,
+    AuthorizationCode, ExternalAuthLogin, ExternalAuthProvider, ExternalAuthSettings, ExternalAuthStart,
+    GroupTeamMapping, LiwanExternalAuth, LiwanFunnels, LiwanOAuth, LiwanUtmTags, OAuthClient, OAuthToken,
+    PendingAuthorization, TokenKind, UtmTagInput, validate_funnel, validate_utm_tag,
 };
 use std::sync::Arc;
 
@@ -31,6 +32,7 @@ pub struct Liwan {
     pub api_keys: LiwanApiKeys,
     pub users: LiwanUsers,
     pub sessions: LiwanSessions,
+    pub oauth: LiwanOAuth,
     pub external_auth: LiwanExternalAuth,
     pub onboarding: LiwanOnboarding,
     pub entities: LiwanEntities,
@@ -89,6 +91,7 @@ impl Liwan {
             api_keys: LiwanApiKeys::new(conn_app.clone()),
             onboarding: LiwanOnboarding::try_new(&conn_app)?,
             sessions: LiwanSessions::new(conn_app.clone()),
+            oauth: LiwanOAuth::new(conn_app.clone()),
             external_auth: LiwanExternalAuth::try_new(
                 conn_app.clone(),
                 config.public_url("/api/dashboard/auth/external/callback")?,

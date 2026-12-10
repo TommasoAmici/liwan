@@ -3,6 +3,7 @@ mod entities;
 mod events;
 mod external_auth;
 mod funnels;
+mod oauth;
 mod onboarding;
 mod projects;
 pub mod reports;
@@ -20,6 +21,7 @@ pub use external_auth::{
     LiwanExternalAuth,
 };
 pub use funnels::{LiwanFunnels, validate_funnel};
+pub use oauth::{AuthorizationCode, LiwanOAuth, OAuthClient, OAuthToken, PendingAuthorization, TokenKind};
 pub use onboarding::LiwanOnboarding;
 pub use projects::LiwanProjects;
 pub use sessions::LiwanSessions;

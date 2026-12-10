@@ -175,6 +175,7 @@ impl LiwanUsers {
             "delete from sessions where lower(username) = ? and id != ?",
             [&username, session_id.unwrap_or_default()],
         )?;
+        crate::app::core::oauth::invalidate_pending_for_user(&tx, &username)?;
         tx.commit()?;
         Ok(true)
     }
@@ -193,6 +194,8 @@ impl LiwanUsers {
             return Ok(false);
         }
         transaction.execute("delete from sessions where lower(username) = ?", [&username])?;
+        crate::app::core::oauth::invalidate_pending_for_user(&transaction, &username)?;
+        transaction.execute("delete from oauth_tokens where lower(username) = ?", [&username])?;
         transaction.execute("delete from team_users where username = ?", [&username])?;
         transaction.commit()?;
         Ok(true)

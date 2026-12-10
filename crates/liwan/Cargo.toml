@@ -65,6 +65,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # web
 axum = { version = "0.8", default-features = false, features = [
+  "form",
   "http1",
   "json",
   "original-uri",

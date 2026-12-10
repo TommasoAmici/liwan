@@ -60,6 +60,20 @@ impl TestClient {
         self.request(Method::POST, path, Some(body), headers).await
     }
 
+    pub async fn post_form(&self, path: &str, body: String, headers: Vec<(String, String)>) -> TestResponse {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let response = self.router.clone().oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+        let (parts, body) = response.into_parts();
+        TestResponse(Response::from_parts(parts, to_bytes(body, usize::MAX).await.unwrap()))
+    }
+
     pub async fn put_with_headers(&self, path: &str, body: Value, headers: Vec<(String, String)>) -> TestResponse {
         self.request(Method::PUT, path, Some(body), headers).await
     }

@@ -1,10 +1,11 @@
+pub mod mcp;
 pub mod routes;
 pub mod session;
 pub mod webext;
 
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::ops::Deref;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -47,6 +48,9 @@ pub struct RouterState {
     pub exits: Sender<EventExit>,
     pub report_permits: Arc<Semaphore>,
     untrusted_proxy_warning: Arc<UntrustedProxyWarning>,
+    /// An in-process copy of the dashboard router, used to execute MCP tool calls.
+    pub(crate) internal_router: Arc<OnceLock<axum::Router>>,
+    pub(crate) tools: Arc<OnceLock<Arc<mcp::tools::ToolRegistry>>>,
 }
 
 const PROXY_WARNING_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -199,11 +203,36 @@ pub fn router(app: Arc<Liwan>, queues: EventQueues) -> Result<(axum::Router<()>,
         exits: queues.exits,
         report_permits: Arc::new(Semaphore::new(app.config.limits.report_max_concurrency)),
         untrusted_proxy_warning: Arc::new(UntrustedProxyWarning::default()),
+        internal_router: Arc::new(OnceLock::new()),
+        tools: Arc::new(OnceLock::new()),
     };
+
+    // Build a second, in-process copy of the dashboard API. MCP tools replay
+    // requests through it with the connected user's session cookie, so every
+    // feature and every permission check stays identical to the dashboard.
+    let mut tool_api = openapi::OpenApi::default();
+    let internal_router = ApiRouter::new()
+        .nest(
+            "/api/dashboard",
+            ApiRouter::new()
+                .merge(routes::admin::router())
+                .merge(routes::auth::router(&app.config))
+                .merge(routes::external_auth::router(&app.config))
+                .merge(routes::dashboard::router())
+                .merge(routes::utm_tags::router()),
+        )
+        .with_state(state.clone())
+        .finish_api(&mut tool_api);
+    state.internal_router.set(internal_router).ok();
+    let tools = mcp::tools::ToolRegistry::from_openapi(&serde_json::to_value(&tool_api)?)?;
+    state.tools.set(Arc::new(tools)).ok();
+
     let router = ApiRouter::new()
         .nest("/api/event", routes::event::router(&app.config))
         .nest("/api/v1", routes::v1::router())
         .nest("/api/dashboard", dashboard)
+        .route("/mcp", axum::routing::post(mcp::handle).get(mcp::method_not_allowed).delete(mcp::method_not_allowed))
+        .merge(mcp::oauth::router(&app.config))
         .route("/script.js", axum::routing::get(script).layer(script_cors))
         .fallback(axum::routing::get(serve))
         .with_state(state.clone())
@@ -225,7 +254,11 @@ pub fn router(app: Arc<Liwan>, queues: EventQueues) -> Result<(axum::Router<()>,
                 async move { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, slash_path)]) }
             }
         });
-        axum::Router::new().nest(base_path, router).route(base_path, redirect).route(&slash_path, root)
+        axum::Router::new()
+            .nest(base_path, router)
+            .route(base_path, redirect)
+            .route(&slash_path, root)
+            .merge(mcp::oauth::root_routes(&state))
     }
     .layer(RequestBodyDeadlineLayer::new(Duration::from_secs(30)))
     .layer(CompressionLayer::new())

@@ -49,6 +49,9 @@ Add a small browser script with one line of HTML, or send events entirely from y
 **Single sign-on**\
 Set up teams and manage accounts with Google Workspaces, Microsoft Entra, or your own OpenID Connect provider like Keycloak or Dex.
 
+**Connect your agent**\
+Add Liwan to an MCP client with the URL `<your-liwan-url>/mcp`. The client opens your browser so you can sign in and approve the connection, then receives its own access token through a local callback — there is no API key to copy. The agent gets tools for reports, projects, entities, funnels, campaign links, your account, and (for administrators) users, teams, API keys and settings. Tools follow the same role and team permissions as the dashboard. Signing out of the dashboard disconnects your agents too, and you can sign out an individual agent from *Settings > My Account > Sessions*.
+
 ## Upgrading
 
 Liwan stores events in DuckDB 2.0. Databases created by earlier versions keep

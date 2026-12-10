@@ -17,7 +17,7 @@ use crate::{
     config::Config,
     web::{
         MaybeSessionId, RouterState,
-        session::{Auth, PROFILE_COOKIE_NAME, clear_session, issue_session, profile_cookie},
+        session::{Auth, MaybeAuth, PROFILE_COOKIE_NAME, clear_session, issue_session, profile_cookie},
         webext::{ApiResult, AxumErrExt, ClientIp, GeoLocationHeaders, client_ip_limiter, empty_response, http_bail},
     },
 };
@@ -254,6 +254,7 @@ async fn update_password(
 
 async fn logout(
     app: State<RouterState>,
+    MaybeAuth(user): MaybeAuth,
     MaybeSessionId(session_id): MaybeSessionId,
 ) -> ApiResult<impl IntoApiResponse> {
     if let Some(session_id) = session_id {
@@ -263,6 +264,9 @@ async fn logout(
             Ok(Err(error)) => tracing::warn!(%error, "failed to expire logout session"),
             Err(error) => tracing::warn!(%error, "failed to run logout session expiry"),
         }
+    }
+    if let Some(user) = user {
+        crate::web::mcp::oauth::disconnect_user(&app.app, &user.username).await;
     }
     Ok((clear_session(&app), empty_response()))
 }

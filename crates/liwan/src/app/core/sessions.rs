@@ -171,9 +171,14 @@ impl LiwanSessions {
         )? > 0)
     }
 
-    /// Revoke all sessions belonging to a user.
+    /// Revoke all sessions belonging to a user, including pending agent grants.
     pub fn revoke_user(&self, username: &str) -> Result<()> {
-        self.pool.get()?.execute("delete from sessions where lower(username) = ?", [username.to_lowercase()])?;
+        let mut conn = self.pool.get()?;
+        let tx = conn.transaction()?;
+        tx.execute("delete from sessions where lower(username) = ?", [username.to_lowercase()])?;
+        crate::app::core::oauth::invalidate_pending_for_user(&tx, username)?;
+        tx.execute("delete from oauth_tokens where lower(username) = ?", [username])?;
+        tx.commit()?;
         Ok(())
     }
 
