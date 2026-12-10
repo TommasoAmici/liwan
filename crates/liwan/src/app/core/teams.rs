@@ -89,7 +89,8 @@ impl LiwanTeams {
         {
             return Ok(false);
         }
-        for username in users {
+        let usernames: Vec<String> = users.iter().map(|username| username.to_lowercase()).collect();
+        for username in &usernames {
             if !tx.prepare_cached("select 1 from users where username = ?")?.exists([username])? {
                 bail!("user not found: {username}");
             }
@@ -112,7 +113,7 @@ impl LiwanTeams {
         }
         tx.execute("delete from team_users where team_id = ?", [id])?;
         tx.execute("delete from team_projects where team_id = ?", [id])?;
-        for username in users {
+        for username in &usernames {
             tx.execute("insert or ignore into team_users (team_id, username) values (?, ?)", (id, username))?;
         }
         for project_id in selected_projects {
@@ -273,5 +274,22 @@ mod tests {
         assert!(!can_view_project(&project, app.sessions.get(session).unwrap().as_ref()));
         app.teams.delete(&editors_id).unwrap();
         assert!(!can_view_project(&project, app.sessions.get(session).unwrap().as_ref()));
+    }
+
+    #[test]
+    fn update_normalizes_mixed_case_member_usernames() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.users.create("MixedCase", "password", UserRole::User).unwrap();
+        let team_id = app.teams.create("Case Team").unwrap();
+
+        let updated = app
+            .teams
+            .update(&team_id, "Case Team", &["MixedCase".into()], &AccessScope::Selected(vec![]), None)
+            .unwrap();
+
+        assert!(updated);
+        let teams = app.teams.all().unwrap();
+        let team = teams.iter().find(|team| team.id == team_id).unwrap();
+        assert_eq!(team.users, vec!["mixedcase".to_string()]);
     }
 }
