@@ -42,4 +42,17 @@ merged) into this one.
 | 24 | Inversed property filters drop events missing the property key | `core/reports/shared.rs` | open |
 | 25 | `strict: true` filters still apply LIKE wildcards | `core/reports/shared.rs` | open |
 | 26 | Empty graph buckets report 0% bounce instead of the no-data default | `core/reports/graph.rs` | open |
-| 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
+| 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | open |
+
+## Confirmed by the web/admin hunter (second pass)
+
+| # | Bug | File | Status |
+|---|---|---|---|
+| 28 | `PUT /project/{id}` partially commits the rename when the entity update fails | `web/routes/admin.rs` | open |
+| 29 | `PUT /entity/{id}` partially commits the rename when membership update fails | `web/routes/admin.rs` | open |
+| 30 | Invalid username on `POST /user` returns 500 instead of 400 | `web/routes/admin.rs` | open |
+| 31 | Invalid username on `POST /auth/setup` returns 500 instead of 400 | `web/routes/auth.rs` | open |
+| 32 | Revoking sessions of a missing user returns 200 instead of 404 | `web/routes/admin.rs` | open |
+| 33 | Deleting a missing team returns 200 instead of 404 | `web/routes/admin.rs` | open |
+| 34 | `POST /entity` response drops the memberships just created | `web/routes/admin.rs` | open |
+| 35 | Password reset for a missing user returns 400 instead of 404 | `web/routes/admin.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
