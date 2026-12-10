@@ -2,6 +2,7 @@
 /liwan-data/
 liwan.config.toml
 profile.json
+.tear-failures/
 
 node_modules/
 dist/
