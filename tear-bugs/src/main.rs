@@ -9,14 +9,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use liwan::app::models::{
-    AccessPermission, AccessScope, ApiKeyExpiration, DataRetention, DisplayOverride, Entity,
+    AccessPermission, AccessScope, ApiKeyExpiration, DataRetention, DisplayOverride, Entity, Event,
     EntityCollectionSettings, FunnelMatch, FunnelStep, Project, ProjectDisplaySettings, ProjectVisibility, UserRole,
 };
 use liwan::app::{Liwan, TokenKind, UtmTagInput};
 use liwan::config::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tear_host::{serve_tests, Choice, ErasedTest, Failure, Host, HostCtx, Hosts, Sent, Test, TestInfo, World};
+use tear_host::{
+    parallel_round, serve_tests, Choice, ErasedTest, Failure, Host, HostCtx, Hosts, Sent, Test, TestInfo, World,
+};
 
 const IDS: &[&str] = &["a", "b", "c", "A", "z"];
 
@@ -64,6 +66,8 @@ enum Action {
     RevokeUserSessions { username: String },
     CreateOAuthToken { username: String, hash: String },
     CheckOAuthToken { hash: String },
+    AppendCustomEvent { entity: String },
+    CheckCustomData { entity: String },
     CompleteSetup { token: String },
     ClearSetup,
 }
@@ -331,6 +335,23 @@ fn apply(app: &Liwan, action: Action) -> Value {
             Ok(None) => ok(json!(false)),
             Err(e) => bad(e),
         },
+        Action::AppendCustomEvent { entity } => {
+            let event = Event {
+                entity_id: entity.clone(),
+                visitor_group_id: "visitor".into(),
+                event: "signup".into(),
+                created_at: jiff::Timestamp::now(),
+                ..Default::default()
+            };
+            match app.events.append(std::iter::once(event)) {
+                Ok(()) => ok(json!(entity)),
+                Err(e) => bad(e),
+            }
+        }
+        Action::CheckCustomData { entity } => match app.events.custom_data(&[entity]) {
+            Ok(data) => ok(json!({ "events": data.events, "properties": data.properties })),
+            Err(e) => bad(e),
+        },
         Action::CompleteSetup { token } => {
             let app = app.clone();
             match app.onboarding.complete_setup(&token, move || {
@@ -361,6 +382,15 @@ impl Host for AppHost {
 
     fn act(&self, app: &mut Self::App, action: Self::Action, _ctx: &HostCtx) -> Result<Self::Reply, Failure> {
         Ok(apply(app, action))
+    }
+
+    fn round(
+        &self,
+        app: &mut Self::App,
+        actions: Vec<Self::Action>,
+        _ctx: &HostCtx,
+    ) -> Result<Vec<Self::Reply>, Failure> {
+        parallel_round(app, actions, |app, action| Ok(apply(app, action)))
     }
 
     fn observe(&self, app: &Self::App, _ctx: &HostCtx) -> Option<Self::Snap> {
@@ -881,6 +911,72 @@ impl Test for OauthCaseTest {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+struct CustomDataState {
+    appended: bool,
+    checks: u32,
+}
+
+struct CustomDataTest;
+
+impl Test for CustomDataTest {
+    type State = CustomDataState;
+    type Action = Action;
+
+    fn info(&self) -> TestInfo {
+        TestInfo {
+            id: "custom-data".to_owned(),
+            description: Some("a custom-data cache miss racing an append must not stay stale".to_owned()),
+            max_steps: Some(6),
+            bug: None,
+            services: None,
+            hosts: vec!["app".to_owned()],
+            concurrency: Some(2),
+            allow_pending: None,
+            processes: None,
+        }
+    }
+
+    fn hosts(&self) -> Hosts {
+        Hosts::new().host("app", AppHost)
+    }
+
+    fn state(&self) -> Self::State {
+        CustomDataState::default()
+    }
+
+    fn choices(&self, _w: &World<'_, Self::State>) -> Vec<Choice<Self::Action>> {
+        vec![
+            Choice::exact(Action::AppendCustomEvent { entity: "e".into() }).weight(2),
+            Choice::exact(Action::CheckCustomData { entity: "e".into() }).weight(2),
+        ]
+    }
+
+    fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
+        match action {
+            Action::AppendCustomEvent { .. } => w.state.appended = true,
+            Action::CheckCustomData { .. } if w.state.appended => w.state.checks += 1,
+            _ => {}
+        }
+        w.send("app", action);
+        Ok(())
+    }
+
+    fn reply(&self, w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
+        let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
+        if let Action::CheckCustomData { .. } = action {
+            if w.state.appended && w.state.checks >= 2 && !reply["v"]["events"].as_bool().unwrap_or(false) {
+                return Err(fail("custom-data-cache-stale", "appended custom event is invisible after a cache miss"));
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, _w: &World<'_, Self::State>) -> Result<(), Failure> {
+        Ok(())
+    }
+}
+
 struct SessionTest;
 
 impl Test for SessionTest {
@@ -994,6 +1090,7 @@ fn main() {
         Box::new(UserCaseTest),
         Box::new(TeamCaseTest),
         Box::new(OauthCaseTest),
+        Box::new(CustomDataTest),
         Box::new(SessionTest),
         Box::new(OnboardingTest),
     ];

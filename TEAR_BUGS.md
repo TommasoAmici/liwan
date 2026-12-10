@@ -6,6 +6,6 @@ merged) into this one.
 
 | # | Bug | File | Status | Replay / proof |
 |---|---|---|---|---|
-| 1 | `LiwanUsers::update` does not lowercase the username, so a mixed-case spelling of an existing account silently changes nothing | `crates/liwan/src/app/core/users.rs` | fixing | `tear test tear-bugs/Cargo.toml --test user-case --replay tpbt1_VFBCVAEBsxiADk5zZUMCAAACAAAAAAABAgAAAACRIAv8` |
+| 1 | `LiwanUsers::update` does not lowercase the username, so a mixed-case spelling of an existing account silently changes nothing | `crates/liwan/src/app/core/users.rs` | fixed in `10f8cb3` (rebased) | `tear test tear-bugs/Cargo.toml --test user-case --replay tpbt1_VFBCVAEBsxiADk5zZUMCAAACAAAAAAABAgAAAACRIAv8` |
 | 2 | `LiwanTeams::update` checks member usernames case-sensitively, so an existing user spelled with different case is reported as missing | `crates/liwan/src/app/core/teams.rs` | open | `tear test tear-bugs/Cargo.toml --test team-case --replay tpbt1_VFBCVAEB1vbgYTnIFL8CAAADAAAAAAACAwAAAAC6kQkC` |
 | 3 | `LiwanSessions::revoke_user` deletes OAuth tokens with `lower(username) = ?` using the raw argument, so a mixed-case revoke leaves agent tokens active | `crates/liwan/src/app/core/sessions.rs` | open | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
