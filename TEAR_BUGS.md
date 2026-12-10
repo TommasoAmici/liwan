@@ -16,7 +16,7 @@ merged) into this one.
 | # | Bug | File | Status |
 |---|---|---|---|
 | 5 | `entities.create` rejects duplicate ids in `initial_projects` with an opaque UNIQUE error | `core/entities.rs` | fixed in `0e251ca` (rebased) |
-| 6 | `entities.update_projects` rejects duplicate project ids | `core/entities.rs` | fix in progress |
+| 6 | `entities.update_projects` rejects duplicate project ids | `core/entities.rs` | fixed in `25374ab` (rebased; conflict resolved keeping both regression tests) |
 | 7 | `projects.create` rejects duplicate ids in `initial_entities` | `core/projects.rs` | fixed in `d3eb239` (rebased) |
 | 8 | `projects.update_entities` rejects duplicate entity ids | `core/projects.rs` | fixed in `1a6ca2f` (rebased) |
 | 9 | `entities.update` reports success for a missing id | `core/entities.rs` | open |
