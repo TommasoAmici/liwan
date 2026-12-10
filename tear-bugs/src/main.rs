@@ -68,6 +68,8 @@ enum Action {
     CheckOAuthToken { hash: String },
     AppendCustomEvent { entity: String },
     CheckCustomData { entity: String },
+    CheckProjectSettings { project: String },
+    CheckEntitySettings { entity: String },
     CompleteSetup { token: String },
     ClearSetup,
 }
@@ -352,6 +354,16 @@ fn apply(app: &Liwan, action: Action) -> Value {
             Ok(data) => ok(json!({ "events": data.events, "properties": data.properties })),
             Err(e) => bad(e),
         },
+        Action::CheckProjectSettings { project } => match app.project_settings.get(&project) {
+            Ok(settings) => ok(json!({
+                "hide_views": settings.metric_display_overrides.get("views") == Some(&DisplayOverride::Hide)
+            })),
+            Err(e) => bad(e),
+        },
+        Action::CheckEntitySettings { entity } => {
+            let settings = app.settings.entity(&entity);
+            ok(json!({ "track_sessions": settings.track_sessions }))
+        }
         Action::CompleteSetup { token } => {
             let app = app.clone();
             match app.onboarding.complete_setup(&token, move || {
@@ -890,7 +902,10 @@ impl Test for OauthCaseTest {
 
     fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
         match &action {
-            Action::CreateOAuthToken { .. } => w.state.created = true,
+            Action::CreateOAuthToken { .. } => {
+                w.state.created = true;
+                w.state.revoked_after_create = false;
+            }
             Action::RevokeUserSessions { .. } if w.state.created => w.state.revoked_after_create = true,
             _ => {}
         }
@@ -906,6 +921,116 @@ impl Test for OauthCaseTest {
             }
         }
         Ok(())
+    }
+
+    fn check(&self, _w: &World<'_, Self::State>) -> Result<(), Failure> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct KeyNameTest;
+
+impl Test for KeyNameTest {
+    type State = ();
+    type Action = Action;
+
+    fn info(&self) -> TestInfo {
+        TestInfo {
+            id: "key-name".to_owned(),
+            description: Some("API key names are limited in characters, not bytes".to_owned()),
+            max_steps: Some(3),
+            bug: None,
+            services: None,
+            hosts: vec!["app".to_owned()],
+            concurrency: None,
+            allow_pending: None,
+            processes: None,
+        }
+    }
+
+    fn hosts(&self) -> Hosts {
+        Hosts::new().host("app", AppHost)
+    }
+
+    fn state(&self) {}
+
+    fn choices(&self, _w: &World<'_, Self::State>) -> Vec<Choice<Self::Action>> {
+        vec![Choice::exact(Action::CreateKey {
+            name: "é".repeat(60),
+            entities: AccessScope::Selected(vec![]),
+            projects: AccessScope::Selected(vec![]),
+        })]
+    }
+
+    fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
+        w.send("app", action);
+        Ok(())
+    }
+
+    fn reply(&self, _w: &mut World<'_, Self::State>, _sent: &Sent, reply: Value) -> Result<(), Failure> {
+        if !reply["ok"].as_bool().unwrap_or(false) {
+            return Err(fail("key-name-byte-limit", format!("60-character name rejected: {}", reply["err"])));
+        }
+        Ok(())
+    }
+
+    fn check(&self, _w: &World<'_, Self::State>) -> Result<(), Failure> {
+        Ok(())
+    }
+}
+
+struct OrphanSettingsTest;
+
+impl Test for OrphanSettingsTest {
+    type State = ();
+    type Action = Action;
+
+    fn info(&self) -> TestInfo {
+        TestInfo {
+            id: "orphan-settings".to_owned(),
+            description: Some("settings cannot be written for resources that do not exist".to_owned()),
+            max_steps: Some(6),
+            bug: None,
+            services: None,
+            hosts: vec!["app".to_owned()],
+            concurrency: None,
+            allow_pending: None,
+            processes: None,
+        }
+    }
+
+    fn hosts(&self) -> Hosts {
+        Hosts::new().host("app", AppHost)
+    }
+
+    fn state(&self) {}
+
+    fn choices(&self, _w: &World<'_, Self::State>) -> Vec<Choice<Self::Action>> {
+        vec![
+            Choice::exact(Action::UpdateProjectSettings { project: "ghost".into(), hide_views: true }),
+            Choice::exact(Action::CheckProjectSettings { project: "ghost".into() }),
+            Choice::exact(Action::UpdateEntitySettings { entity: "ghost".into(), track_sessions: Some(false) }),
+            Choice::exact(Action::CheckEntitySettings { entity: "ghost".into() }),
+        ]
+    }
+
+    fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
+        w.send("app", action);
+        Ok(())
+    }
+
+    fn reply(&self, w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
+        let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
+        match action {
+            Action::CheckProjectSettings { .. } if reply["v"]["hide_views"].as_bool().unwrap_or(false) => {
+                Err(fail("orphan-project-settings", "display settings exist for a project that does not exist"))
+            }
+            Action::CheckEntitySettings { .. } if reply["v"]["track_sessions"].as_bool() == Some(false) => {
+                Err(fail("orphan-entity-settings", "collection settings exist for an entity that does not exist"))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn check(&self, _w: &World<'_, Self::State>) -> Result<(), Failure> {
@@ -1093,6 +1218,8 @@ fn main() {
         Box::new(TeamCaseTest),
         Box::new(OauthCaseTest),
         Box::new(CustomDataTest),
+        Box::new(KeyNameTest),
+        Box::new(OrphanSettingsTest),
         Box::new(SessionTest),
         Box::new(OnboardingTest),
     ];
