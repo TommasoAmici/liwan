@@ -177,7 +177,7 @@ impl LiwanSessions {
         let tx = conn.transaction()?;
         tx.execute("delete from sessions where lower(username) = ?", [username.to_lowercase()])?;
         crate::app::core::oauth::invalidate_pending_for_user(&tx, username)?;
-        tx.execute("delete from oauth_tokens where lower(username) = ?", [username])?;
+        tx.execute("delete from oauth_tokens where lower(username) = ?", [username.to_lowercase()])?;
         tx.commit()?;
         Ok(())
     }
@@ -188,5 +188,38 @@ impl LiwanSessions {
         let mut stmt = conn.prepare_cached("update sessions set expires_at = :expires_at where id = :id")?;
         stmt.execute(rusqlite::named_params! { ":expires_at": SqlTimestamp(Timestamp::now()), ":id": session_id })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app::{Liwan, TokenKind},
+        config::Config,
+    };
+
+    #[test]
+    fn revoke_user_deletes_tokens_for_mixed_case_username() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let now = "2026-01-01T00:00:00Z".parse::<Timestamp>().unwrap();
+        let expires_at = now + SignedDuration::from_hours(1);
+        app.oauth
+            .create_token(
+                "token-hash",
+                TokenKind::Access,
+                "client-1",
+                "alice",
+                "session-1",
+                "openid",
+                "https://example.com",
+                expires_at,
+            )
+            .unwrap();
+        assert!(app.oauth.get_token("token-hash", TokenKind::Access, now).unwrap().is_some());
+
+        app.sessions.revoke_user("Alice").unwrap();
+
+        assert!(app.oauth.get_token("token-hash", TokenKind::Access, now).unwrap().is_none());
     }
 }
