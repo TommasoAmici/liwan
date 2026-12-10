@@ -995,13 +995,10 @@ async fn entity_delete_handler(
     Admin(_): Admin,
 ) -> ApiResult<impl IntoApiResponse> {
     let lookup = app.app.clone();
-    tokio::task::spawn_blocking(move || {
-        lookup.entities.delete(&entity_id)?;
-        lookup.settings.reload()
-    })
-    .await
-    .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
-    .http_err("Failed to delete entity", StatusCode::INTERNAL_SERVER_ERROR)?;
+    tokio::task::spawn_blocking(move || lookup.entities.delete(&entity_id))
+        .await
+        .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
+        .http_err("Failed to delete entity", StatusCode::INTERNAL_SERVER_ERROR)?;
 
     Ok(empty_response())
 }

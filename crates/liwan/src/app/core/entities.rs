@@ -3,18 +3,25 @@ use quick_cache::sync::Cache;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::app::{SqlitePool, models};
+use crate::app::{LiwanSettings, SqlitePool, models};
 use crate::utils::validate;
 
 #[derive(Clone)]
 pub struct LiwanEntities {
     pool: SqlitePool,
     existing: Arc<Cache<String, ()>>,
+    settings: Option<LiwanSettings>,
 }
 
 impl LiwanEntities {
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool, existing: Arc::new(Cache::new(512)) }
+        Self { pool, existing: Arc::new(Cache::new(512)), settings: None }
+    }
+
+    /// Attach the collection settings store so entity deletion can drop cached overrides.
+    pub fn with_settings(mut self, settings: LiwanSettings) -> Self {
+        self.settings = Some(settings);
+        self
     }
 
     /// Get all entities
@@ -98,6 +105,9 @@ impl LiwanEntities {
         tx.execute("delete from project_entities where entity_id = ?", rusqlite::params![id])?;
         tx.commit()?;
         self.existing.remove(id);
+        if let Some(settings) = &self.settings {
+            settings.invalidate_entity(id);
+        }
         Ok(())
     }
 
@@ -203,5 +213,32 @@ mod tests {
         });
 
         assert!(result.is_err(), "updating a missing entity must fail");
+    }
+
+    #[test]
+    fn delete_invalidates_cached_entity_settings() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.entities.create(&models::Entity { id: "e".into(), display_name: "e".into() }, &[]).unwrap();
+        app.settings
+            .update_entity(&models::EntityCollectionSettings {
+                entity_id: "e".into(),
+                visitor_group_mode: None,
+                track_sessions: Some(false),
+                track_utm_params: None,
+                track_geo: None,
+                data_retention: models::DataRetention::Inherit,
+                allowed_hostnames: Vec::new(),
+                ingest_drop_rules: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(app.settings.entity("e").track_sessions, Some(false));
+
+        app.entities.delete("e").unwrap();
+
+        assert_eq!(app.settings.entity("e").track_sessions, None);
+
+        // Recreating an entity with the same id must not resurrect the old overrides.
+        app.entities.create(&models::Entity { id: "e".into(), display_name: "e".into() }, &[]).unwrap();
+        assert_eq!(app.settings.entity("e").track_sessions, None);
     }
 }

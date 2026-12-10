@@ -154,6 +154,11 @@ impl LiwanSettings {
         Ok(())
     }
 
+    /// Drop an entity's cached settings, so the next read falls back to defaults.
+    pub fn invalidate_entity(&self, entity_id: &str) {
+        self.cache.write().expect("collection settings cache poisoned").entities.remove(entity_id);
+    }
+
     /// Reload collection settings from SQLite into the in-memory cache
     pub fn reload(&self) -> Result<()> {
         let cache = SettingsCache::load(&self.pool)?;

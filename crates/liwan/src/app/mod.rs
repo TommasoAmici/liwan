@@ -84,6 +84,7 @@ impl Liwan {
     }
 
     fn from_pools(config: Config, conn_app: SqlitePool, conn_events: DuckDBPool) -> Result<Arc<Self>> {
+        let settings = LiwanSettings::try_new(conn_app.clone())?;
         Ok(Self {
             geoip: core::LiwanGeoIP::try_new(config.clone())?.into(),
 
@@ -96,10 +97,10 @@ impl Liwan {
                 conn_app.clone(),
                 config.public_url("/api/dashboard/auth/external/callback")?,
             )?,
-            entities: LiwanEntities::new(conn_app.clone()),
+            entities: LiwanEntities::new(conn_app.clone()).with_settings(settings.clone()),
             projects: LiwanProjects::new(conn_app.clone()),
             teams: LiwanTeams::new(conn_app.clone()),
-            settings: LiwanSettings::try_new(conn_app.clone())?,
+            settings,
             project_settings: LiwanProjectSettings::new(conn_app.clone()),
             utm_tags: LiwanUtmTags::new(conn_app.clone()),
             funnels: LiwanFunnels::new(conn_app.clone()),
