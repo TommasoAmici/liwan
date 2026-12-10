@@ -45,7 +45,7 @@ impl LiwanEntities {
                     bail!("project not found: {project_id}");
                 }
                 tx.execute(
-                    "insert into project_entities (project_id, entity_id) values (:project_id, :entity_id)",
+                    "insert or ignore into project_entities (project_id, entity_id) values (:project_id, :entity_id)",
                     rusqlite::named_params! { ":project_id": project_id, ":entity_id": entity.id },
                 )?;
             }
@@ -157,5 +157,36 @@ impl LiwanEntities {
             self.existing.insert(id.to_string(), ());
         }
         Ok(exists)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Liwan, models::ProjectVisibility};
+    use crate::config::Config;
+
+    #[test]
+    fn create_ignores_duplicate_project_ids() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.projects
+            .create(
+                &models::Project {
+                    id: "p".into(),
+                    display_name: "p".into(),
+                    visibility: ProjectVisibility::Private,
+                    secret: None,
+                },
+                &[],
+            )
+            .unwrap();
+
+        app.entities
+            .create(&models::Entity { id: "e".into(), display_name: "e".into() }, &["p".into(), "p".into()])
+            .unwrap();
+
+        let projects = app.entities.projects("e").unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].id, "p");
     }
 }
