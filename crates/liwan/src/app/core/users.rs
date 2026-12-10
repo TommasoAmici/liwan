@@ -110,6 +110,7 @@ impl LiwanUsers {
 
     /// Update a user's role and team memberships atomically.
     pub fn update(&self, username: &str, role: models::UserRole, team_ids: &[String]) -> Result<bool> {
+        let username = username.to_lowercase();
         let mut conn = self.pool.get()?;
         let tx = conn.transaction()?;
         if tx.execute("update users set role = ? where username = ?", rusqlite::params![role.to_string(), username])?
@@ -128,7 +129,7 @@ impl LiwanUsers {
         if let Some(team_id) = missing {
             bail!("team not found: {team_id}");
         }
-        tx.execute("delete from team_users where username = ?", [username])?;
+        tx.execute("delete from team_users where username = ?", [&username])?;
         tx.execute(
             "insert into team_users (team_id, username) select distinct value, ? from json_each(?)",
             rusqlite::params![username, team_ids_json],
@@ -199,5 +200,22 @@ impl LiwanUsers {
         transaction.execute("delete from team_users where username = ?", [&username])?;
         transaction.commit()?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::{Liwan, models::UserRole};
+    use crate::config::Config;
+
+    #[test]
+    fn update_matches_existing_user_with_different_mixed_case_spelling() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.users.create("MixedCase", "password", UserRole::User).unwrap();
+
+        let updated = app.users.update("MIXEDCASE", UserRole::Admin, &[]).unwrap();
+
+        assert!(updated, "updating an existing account with a different mixed-case spelling should succeed");
+        assert_eq!(app.users.get("mixedcase").unwrap().role, UserRole::Admin);
     }
 }
