@@ -22,7 +22,7 @@ merged) into this one.
 | 9 | `entities.update` reports success for a missing id | `core/entities.rs` | open |
 | 10 | `projects.update` reports success for a missing id | `core/projects.rs` | open |
 | 11 | `entities.delete` / `projects.delete` report success for missing ids | `core/entities.rs`, `core/projects.rs` | open |
-| 12 | `users.update` can demote the last admin, bypassing the delete guard | `core/users.rs` | open |
+| 12 | `users.update` can demote the last admin, bypassing the delete guard | `core/users.rs` | fixed in `030e683` (rebased) |
 | 13 | `entities.delete` leaves per-entity settings in the cache, resurrected on recreation | `core/entities.rs`, `core/settings.rs` | open |
 | 14 | `users.update_password` leaves existing OAuth/MCP tokens valid | `core/users.rs` | open |
 | 15 | onboarding token stays valid after an account is created by another path | `core/onboarding.rs` | open |
