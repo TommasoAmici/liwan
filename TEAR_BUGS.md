@@ -15,7 +15,7 @@ merged) into this one.
 
 | # | Bug | File | Status |
 |---|---|---|---|
-| 5 | `entities.create` rejects duplicate ids in `initial_projects` with an opaque UNIQUE error | `core/entities.rs` | open |
+| 5 | `entities.create` rejects duplicate ids in `initial_projects` with an opaque UNIQUE error | `core/entities.rs` | fixed in `0e251ca` (rebased) |
 | 6 | `entities.update_projects` rejects duplicate project ids | `core/entities.rs` | open |
 | 7 | `projects.create` rejects duplicate ids in `initial_entities` | `core/projects.rs` | open |
 | 8 | `projects.update_entities` rejects duplicate entity ids | `core/projects.rs` | open |
@@ -26,4 +26,20 @@ merged) into this one.
 | 13 | `entities.delete` leaves per-entity settings in the cache, resurrected on recreation | `core/entities.rs`, `core/settings.rs` | open |
 | 14 | `users.update_password` leaves existing OAuth/MCP tokens valid | `core/users.rs` | open |
 | 15 | onboarding token stays valid after an account is created by another path | `core/onboarding.rs` | open |
-| 16 | `onboarding.complete_setup` holds the mutex across the caller's callback (reentrant deadlock) | `core/onboarding.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
+| 16 | `onboarding.complete_setup` holds the mutex across the caller's callback (reentrant deadlock) | `core/onboarding.rs` | open |
+
+## Confirmed by the auth and reports hunters
+
+| # | Bug | File | Status |
+|---|---|---|---|
+| 17 | Refresh-token rotation allows the client id to be omitted, bypassing client binding | `core/oauth.rs`, `web/mcp/oauth.rs` | open |
+| 18 | An expired or invalid refresh token is treated as replay theft and revokes the live token family | `web/mcp/oauth.rs`, `core/oauth.rs` | open |
+| 19 | `oauth.cleanup` deletes rotated tokens, destroying replay evidence before expiry | `core/oauth.rs` | open |
+| 20 | A deleted team in an unrelated external-auth group mapping blocks all new accounts | `core/external_auth/mod.rs` | open |
+| 21 | The 256-flow cap evicts a live unexpired login flow | `core/external_auth/mod.rs` | open |
+| 22 | Funnel `Page` matching treats `%` and `_` as SQL wildcards | `core/reports/funnels.rs` | open |
+| 23 | Inversed value filters drop rows whose column is NULL | `core/reports/shared.rs` | open |
+| 24 | Inversed property filters drop events missing the property key | `core/reports/shared.rs` | open |
+| 25 | `strict: true` filters still apply LIKE wildcards | `core/reports/shared.rs` | open |
+| 26 | Empty graph buckets report 0% bounce instead of the no-data default | `core/reports/graph.rs` | open |
+| 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
