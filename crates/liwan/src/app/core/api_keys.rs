@@ -238,7 +238,7 @@ fn query_keys(conn: &Connection, filter: &str, params: impl rusqlite::Params) ->
 }
 
 fn validate_display_name(display_name: &str) -> Result<()> {
-    if display_name.is_empty() || display_name.len() > 100 {
+    if display_name.is_empty() || display_name.chars().count() > 100 {
         bail!("API key name must be between 1 and 100 characters");
     }
     Ok(())
@@ -508,5 +508,24 @@ mod tests {
         assert!(app.api_keys.authenticate(&plaintext).unwrap().is_some());
         let third = app.api_keys.all().unwrap()[0].last_used_at.expect("last use was not recorded");
         assert!(third > first, "a request after the window must update the timestamp");
+    }
+
+    #[test]
+    fn display_name_length_counts_characters_not_bytes() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let name = "é".repeat(60);
+        let padded = format!("  {name}  ");
+        let (key, _) = app
+            .api_keys
+            .create(
+                &padded,
+                &AccessScope::Selected(vec![]),
+                &AccessScope::Selected(vec![]),
+                &[AccessPermission::EventsBatch],
+                ApiKeyExpiration::Never,
+            )
+            .unwrap();
+        assert_eq!(key.display_name, name);
+        assert_eq!(app.api_keys.all().unwrap()[0].display_name, name);
     }
 }
