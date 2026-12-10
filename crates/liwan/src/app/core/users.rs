@@ -113,6 +113,18 @@ impl LiwanUsers {
         let username = username.to_lowercase();
         let mut conn = self.pool.get()?;
         let tx = conn.transaction()?;
+        // Demoting the last administrator would leave the app with no admins.
+        if role == models::UserRole::User {
+            let is_last_admin: bool = tx.query_row(
+                "select exists(select 1 from users where username = ?1 and role = 'admin')
+                    and not exists(select 1 from users where role = 'admin' and lower(username) != ?1)",
+                [&username],
+                |row| row.get(0),
+            )?;
+            if is_last_admin {
+                bail!("cannot demote the last administrator");
+            }
+        }
         if tx.execute("update users set role = ? where username = ?", rusqlite::params![role.to_string(), username])?
             == 0
         {
@@ -244,5 +256,21 @@ mod tests {
 
         assert!(updated);
         assert!(app.oauth.get_token("token-hash", TokenKind::Access, now).unwrap().is_none());
+    }
+
+    #[test]
+    fn update_demotes_an_admin_only_when_another_admin_remains() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+
+        // A sole admin cannot be demoted: that would leave the app with no admins.
+        app.users.create("SoleAdmin", "password", UserRole::Admin).unwrap();
+        assert!(app.users.update("soleadmin", UserRole::User, &[]).is_err(), "demoting the only admin must fail");
+        assert_eq!(app.users.get("soleadmin").unwrap().role, UserRole::Admin, "the role must stay Admin");
+
+        // With a second admin present, demotion succeeds.
+        app.users.create("OtherAdmin", "password", UserRole::Admin).unwrap();
+        assert!(app.users.update("SOLEADMIN", UserRole::User, &[]).is_ok());
+        assert_eq!(app.users.get("soleadmin").unwrap().role, UserRole::User);
+        assert_eq!(app.users.get("otheradmin").unwrap().role, UserRole::Admin);
     }
 }
