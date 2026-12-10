@@ -831,8 +831,10 @@ impl Test for TeamCaseTest {
     fn reply(&self, w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
         let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
         if let Action::UpdateTeam { users, .. } = action {
-            let all_exist = users.iter().all(|name| w.app::<Arc<Liwan>>("app").users.get(&name.to_lowercase()).is_ok());
-            if all_exist && !reply["v"].as_bool().unwrap_or(false) {
+            let app = w.app::<Arc<Liwan>>("app");
+            let team_exists = app.teams.all().is_ok_and(|teams| !teams.is_empty());
+            let all_exist = users.iter().all(|name| app.users.get(&name.to_lowercase()).is_ok());
+            if team_exists && all_exist && !reply["v"].as_bool().unwrap_or(false) {
                 return Err(fail("update-team-mixed-case", "mixed-case member exists but team update failed"));
             }
         }
@@ -847,7 +849,7 @@ impl Test for TeamCaseTest {
 #[derive(Clone, Debug, Default, Serialize)]
 struct OauthState {
     created: bool,
-    revoked: bool,
+    revoked_after_create: bool,
 }
 
 struct OauthCaseTest;
@@ -889,7 +891,7 @@ impl Test for OauthCaseTest {
     fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
         match &action {
             Action::CreateOAuthToken { .. } => w.state.created = true,
-            Action::RevokeUserSessions { .. } => w.state.revoked = true,
+            Action::RevokeUserSessions { .. } if w.state.created => w.state.revoked_after_create = true,
             _ => {}
         }
         w.send("app", action);
@@ -899,7 +901,7 @@ impl Test for OauthCaseTest {
     fn reply(&self, w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
         let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
         if let Action::CheckOAuthToken { .. } = action {
-            if w.state.created && w.state.revoked && reply["v"].as_bool().unwrap_or(false) {
+            if w.state.created && w.state.revoked_after_create && reply["v"].as_bool().unwrap_or(false) {
                 return Err(fail("token-survives-revoke", "a mixed-case revoke left an agent token active"));
             }
         }
