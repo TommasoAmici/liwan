@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 liwan = { path = "../crates/liwan" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
