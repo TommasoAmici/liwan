@@ -25,7 +25,7 @@ impl LiwanProjects {
                     bail!("entity not found: {entity_id}");
                 }
                 tx.execute(
-                    "insert into project_entities (project_id, entity_id) values (:project_id, :entity_id)",
+                    "insert or ignore into project_entities (project_id, entity_id) values (:project_id, :entity_id)",
                     rusqlite::named_params! { ":project_id": project_id, ":entity_id": entity_id },
                 )?;
             }
@@ -310,5 +310,15 @@ mod tests {
             secret: None,
         };
         assert!(app.projects.update(&missing).is_err());
+    }
+
+    #[test]
+    fn update_entities_ignores_duplicate_entity_ids() {
+        let app = app_with_projects(&["p"]);
+        app.entities.create(&models::Entity { id: "e".into(), display_name: "E".into() }, &[]).unwrap();
+
+        app.projects.update_entities("p", &["e".into(), "e".into()]).unwrap();
+
+        assert_eq!(app.projects.entity_ids("p").unwrap(), ["e"]);
     }
 }
