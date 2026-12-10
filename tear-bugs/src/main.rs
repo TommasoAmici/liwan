@@ -38,6 +38,7 @@ enum Action {
     DeleteEntity { id: String },
     SetEntityProjects { id: String, projects: Vec<String> },
     CreateProject { id: String, visibility: ProjectVisibility },
+    CreateProjectWithEntities { id: String, entities: Vec<String> },
     RenameProject { id: String },
     DeleteProject { id: String },
     SetProjectEntities { id: String, entities: Vec<String> },
@@ -116,6 +117,13 @@ fn apply(app: &Liwan, action: Action) -> Value {
         Action::CreateProject { id, visibility } => {
             let project = Project { id: id.clone(), display_name: id.clone(), visibility, secret: None };
             match app.projects.create(&project, &[]) {
+                Ok(p) => ok(json!(p.id)),
+                Err(e) => bad(e),
+            }
+        }
+        Action::CreateProjectWithEntities { id, entities } => {
+            let project = Project { id: id.clone(), display_name: id.clone(), visibility: ProjectVisibility::Private, secret: None };
+            match app.projects.create(&project, &entities) {
                 Ok(p) => ok(json!(p.id)),
                 Err(e) => bad(e),
             }
@@ -929,6 +937,85 @@ impl Test for OauthCaseTest {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
+struct DedupTest;
+
+impl Test for DedupTest {
+    type State = ();
+    type Action = Action;
+
+    fn info(&self) -> TestInfo {
+        TestInfo {
+            id: "dedup".to_owned(),
+            description: Some("membership id lists are sets, duplicates are harmless".to_owned()),
+            max_steps: Some(6),
+            bug: None,
+            services: None,
+            hosts: vec!["app".to_owned()],
+            concurrency: None,
+            allow_pending: None,
+            processes: None,
+        }
+    }
+
+    fn hosts(&self) -> Hosts {
+        Hosts::new().host("app", AppHost)
+    }
+
+    fn state(&self) {}
+
+    fn choices(&self, w: &World<'_, Self::State>) -> Vec<Choice<Self::Action>> {
+        let snap = w.snapshot("app").cloned().unwrap_or(json!({}));
+        let entities = strings(&snap, "entities", "entities", "id");
+        let projects = strings(&snap, "projects", "projects", "id");
+        let mut choices = vec![
+            Choice::exact(Action::CreateProject { id: "p".into(), visibility: ProjectVisibility::Private }),
+            Choice::exact(Action::CreateEntity { id: "e".into(), projects: vec!["p".into(), "p".into()] }),
+        ];
+        if let Some(entity) = entities.first() {
+            choices.push(Choice::exact(Action::CreateProjectWithEntities {
+                id: "p".into(),
+                entities: vec![entity.clone(), entity.clone()],
+            }));
+        }
+        if let Some(project) = projects.first() {
+            choices.push(Choice::exact(Action::SetEntityProjects {
+                id: "e".into(),
+                projects: vec![project.clone(), project.clone()],
+            }));
+            choices.push(Choice::exact(Action::SetProjectEntities {
+                id: project.clone(),
+                entities: vec!["e".into(), "e".into()],
+            }));
+        }
+        choices
+    }
+
+    fn act(&self, w: &mut World<'_, Self::State>, action: Self::Action) -> Result<(), Failure> {
+        w.send("app", action);
+        Ok(())
+    }
+
+    fn reply(&self, _w: &mut World<'_, Self::State>, sent: &Sent, reply: Value) -> Result<(), Failure> {
+        let action = sent.decode::<Action>().map_err(|e| fail("decode-action", e.to_string()))?;
+        if matches!(
+            action,
+            Action::CreateEntity { .. }
+                | Action::CreateProjectWithEntities { .. }
+                | Action::SetEntityProjects { .. }
+                | Action::SetProjectEntities { .. }
+        ) && !reply["ok"].as_bool().unwrap_or(false)
+        {
+            return Err(fail("duplicate-membership-rejected", format!("{action:?} failed: {}", reply["err"])));
+        }
+        Ok(())
+    }
+
+    fn check(&self, w: &World<'_, Self::State>) -> Result<(), Failure> {
+        let snap = w.snapshot("app").ok_or_else(|| fail("missing-snapshot", "no app snapshot"))?;
+        invariants(snap)
+    }
+}
+
 struct KeyNameTest;
 
 impl Test for KeyNameTest {
@@ -1214,6 +1301,7 @@ impl Test for OnboardingTest {
 fn main() {
     let tests: Vec<Box<dyn ErasedTest>> = vec![
         Box::new(CrudTest),
+        Box::new(DedupTest),
         Box::new(UserCaseTest),
         Box::new(TeamCaseTest),
         Box::new(OauthCaseTest),
