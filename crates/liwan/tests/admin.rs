@@ -322,6 +322,23 @@ async fn revoking_sessions_requires_an_existing_user() -> Result<()> {
 }
 
 #[tokio::test]
+async fn password_reset_for_missing_user_returns_not_found() -> Result<()> {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    let cookies = common::login(&client, "admin", "testtest").await;
+    let headers = vec![("cookie".to_string(), common::cookie_header(&cookies))];
+
+    client
+        .put_with_headers("/api/dashboard/user/ghost/password", json!({"password": "password123"}), headers)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn relationship_updates_are_atomic() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();

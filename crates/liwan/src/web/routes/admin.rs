@@ -471,6 +471,18 @@ async fn update_user_password(
     }
 
     let users = app.users.clone();
+    let lookup_username = username.clone();
+    let found = tokio::task::spawn_blocking({
+        let users = users.clone();
+        move || users.get(&lookup_username)
+    })
+    .await
+    .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
+    .is_ok();
+    if !found {
+        http_bail!(StatusCode::NOT_FOUND, "User not found");
+    }
+
     let changed = tokio::task::spawn_blocking(move || users.update_password(&username, &params.password, None, None))
         .await
         .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
