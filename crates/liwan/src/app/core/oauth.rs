@@ -697,7 +697,7 @@ mod tests {
 
         oauth.cleanup(now).unwrap();
         assert!(oauth.consume_code("expired-code", now).unwrap().is_none());
-        assert!(oauth.token_owner("expired", TokenKind::Access).unwrap().is_none());
+        assert!(oauth.get_token("expired", TokenKind::Access, now).unwrap().is_none());
         assert!(oauth.get_token("live", TokenKind::Access, now).unwrap().is_some());
         oauth.cleanup(now).unwrap();
     }
@@ -758,7 +758,7 @@ mod tests {
         oauth.cleanup(now).unwrap();
 
         assert!(
-            oauth.token_owner("old-hash", TokenKind::Refresh).unwrap().is_some(),
+            oauth.revoked_refresh_owner("old-hash", now).unwrap().is_some(),
             "a rotated but unexpired refresh token must remain discoverable to detect replay"
         );
     }
