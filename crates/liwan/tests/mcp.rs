@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use http::{StatusCode, header};
 use jiff::Timestamp;
 use liwan::{
-    app::{Liwan, models::UserRole},
+    app::{Liwan, TokenKind, models::UserRole},
     config::Config,
 };
 use serde_json::{Value, json};
@@ -489,6 +489,47 @@ async fn replaying_a_rotated_refresh_token_revokes_the_whole_family() {
     assert_eq!(replay.json::<Value>()["error"], "invalid_grant");
 
     mcp(&client, &new_access, rpc(1, "ping", json!({}))).await.assert_status_unauthorized();
+}
+
+#[tokio::test]
+async fn expired_refresh_does_not_revoke_live_tokens() {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+    let connected = connect(&app, &client).await;
+
+    // Put an already-expired refresh token in the same MCP session as the live access token.
+    let live_hash = blake3::hash(connected.refresh_token.as_bytes()).to_hex();
+    let session_id = app.oauth.get_token(&live_hash, TokenKind::Refresh, Timestamp::now()).unwrap().unwrap().session_id;
+    app.oauth
+        .create_token(
+            &blake3::hash(b"expired-refresh-token").to_hex(),
+            TokenKind::Refresh,
+            &connected.client_id,
+            "admin",
+            &session_id,
+            "mcp:tools",
+            "http://localhost:9042/mcp",
+            Timestamp::now() - jiff::SignedDuration::from_secs(1),
+        )
+        .unwrap();
+
+    let response = client
+        .post_form(
+            "/oauth/token",
+            form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", "expired-refresh-token"),
+                ("client_id", &connected.client_id),
+            ]),
+            vec![],
+        )
+        .await;
+    response.assert_status_bad_request();
+    assert_eq!(response.json::<Value>()["error"], "invalid_grant");
+
+    // An expired refresh is just a failed request, not evidence of theft.
+    mcp(&client, &connected.access_token, rpc(1, "ping", json!({}))).await.assert_status_success();
 }
 
 #[tokio::test]

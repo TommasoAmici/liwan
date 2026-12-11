@@ -810,11 +810,12 @@ async fn token(State(state): State<RouterState>, Form(request): Form<TokenReques
                 }
             };
             let Some(stored) = stored else {
-                // A revoked refresh token being replayed means it may have been
-                // stolen. Revoke the entire token family, not just that token.
+                // Only a replay of a revoked, unexpired refresh token suggests
+                // theft. Expired or otherwise invalid refreshes just fail the
+                // request without revoking the whole token family.
                 let oauth = state.app.oauth.clone();
                 let owner_hash = hash.clone();
-                let owner = spawn_blocking(move || oauth.token_owner(&owner_hash, TokenKind::Refresh)).await;
+                let owner = spawn_blocking(move || oauth.revoked_refresh_owner(&owner_hash, Timestamp::now())).await;
                 if let Ok(Ok(Some(owner))) = owner {
                     let sessions = state.app.sessions.clone();
                     let session_id = owner.session_id;

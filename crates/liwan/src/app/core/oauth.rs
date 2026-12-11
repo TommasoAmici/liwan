@@ -334,15 +334,18 @@ impl LiwanOAuth {
         .map_err(Into::into)
     }
 
-    /// Look up a token without checking expiry or revocation, to detect replay
-    /// of a rotated refresh token and revoke the whole token family.
-    pub fn token_owner(&self, token_hash: &str, kind: TokenKind) -> Result<Option<OAuthToken>> {
+    /// Find a refresh token that was revoked but has not expired. Only such a
+    /// token can be a genuine replay: rotation, revocation or session end has
+    /// consumed it, yet it was presented again. A live, expired or access token
+    /// is an ordinary invalid request, not evidence of theft.
+    pub fn revoked_refresh_owner(&self, token_hash: &str, now: jiff::Timestamp) -> Result<Option<OAuthToken>> {
         let conn = self.pool.get()?;
         let mut stmt = conn.prepare_cached(
             "select kind, client_id, username, session_id, scope, resource, expires_at
-             from oauth_tokens where token_hash = ?1 and kind = ?2",
+             from oauth_tokens
+             where token_hash = ?1 and kind = 'refresh' and revoked_at is not null and expires_at > ?2",
         )?;
-        stmt.query_row(rusqlite::params![token_hash, kind_str(kind)], |row| {
+        stmt.query_row(rusqlite::params![token_hash, SqlTimestamp(now)], |row| {
             Ok(OAuthToken {
                 kind: kind_from_db(&row.get::<_, String>(0)?)?,
                 client_id: row.get(1)?,
@@ -592,6 +595,92 @@ mod tests {
         assert!(oauth.get_token("access-hash", TokenKind::Access, now).unwrap().is_none());
         assert!(oauth.get_token("refresh-hash", TokenKind::Refresh, now).unwrap().is_none());
         assert!(oauth.get_token("other-hash", TokenKind::Access, now).unwrap().is_some());
+    }
+
+    #[test]
+    fn revoked_refresh_owner_only_finds_genuine_replays() {
+        let oauth = oauth();
+        let now = ts("2026-01-01T00:00:00Z");
+        let later = ts("2026-01-01T01:00:00Z");
+
+        // A rotated refresh token has been consumed but is still within its
+        // lifetime: presenting it again is a genuine replay.
+        oauth
+            .create_token(
+                "replayed",
+                TokenKind::Refresh,
+                "client-1",
+                "alice",
+                "session-1",
+                "openid",
+                "https://example.com",
+                later,
+            )
+            .unwrap();
+        assert!(oauth.rotate_refresh_token("replayed", None, "https://example.com", now).unwrap().is_some());
+        assert_eq!(oauth.revoked_refresh_owner("replayed", now).unwrap().unwrap().session_id, "session-1");
+
+        // A live refresh was never consumed, so it is not a replay.
+        oauth
+            .create_token(
+                "live",
+                TokenKind::Refresh,
+                "client-1",
+                "alice",
+                "session-2",
+                "openid",
+                "https://example.com",
+                later,
+            )
+            .unwrap();
+        assert!(oauth.revoked_refresh_owner("live", now).unwrap().is_none());
+
+        // An expired refresh is an ordinary invalid request, not a replay.
+        oauth
+            .create_token(
+                "expired",
+                TokenKind::Refresh,
+                "client-1",
+                "alice",
+                "session-3",
+                "openid",
+                "https://example.com",
+                now,
+            )
+            .unwrap();
+        assert!(oauth.revoked_refresh_owner("expired", now).unwrap().is_none());
+
+        // Even an explicitly revoked refresh stops being a replay once it expires.
+        oauth
+            .create_token(
+                "revoked-then-expired",
+                TokenKind::Refresh,
+                "client-1",
+                "alice",
+                "session-4",
+                "openid",
+                "https://example.com",
+                ts("2026-01-01T00:30:00Z"),
+            )
+            .unwrap();
+        assert_eq!(oauth.revoke_token("revoked-then-expired", now).unwrap(), Some(TokenKind::Refresh));
+        assert!(oauth.revoked_refresh_owner("revoked-then-expired", later).unwrap().is_none());
+
+        // A revoked access token is not a refresh replay either.
+        oauth
+            .create_token(
+                "revoked-access",
+                TokenKind::Access,
+                "client-1",
+                "alice",
+                "session-5",
+                "openid",
+                "https://example.com",
+                later,
+            )
+            .unwrap();
+        assert_eq!(oauth.revoke_token("revoked-access", now).unwrap(), Some(TokenKind::Access));
+        assert!(oauth.revoked_refresh_owner("revoked-access", now).unwrap().is_none());
     }
 
     #[test]
