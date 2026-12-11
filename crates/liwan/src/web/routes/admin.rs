@@ -994,17 +994,32 @@ async fn entity_create_handler(
     Admin(_): Admin,
     Json(entity): Json<CreateEntityRequest>,
 ) -> ApiResult<Json<EntityResponse>> {
-    let response =
-        EntityResponse { id: entity.id.clone(), display_name: entity.display_name.clone(), projects: Vec::new() };
+    let entity_id = entity.id.clone();
+    let display_name = entity.display_name.clone();
     let lookup = app.app.clone();
-    tokio::task::spawn_blocking(move || {
-        lookup.entities.create(&Entity { id: entity.id, display_name: entity.display_name }, entity.projects.as_slice())
+    let lookup_id = entity_id.clone();
+    let projects = tokio::task::spawn_blocking(move || {
+        lookup
+            .entities
+            .create(&Entity { id: entity.id, display_name: entity.display_name }, entity.projects.as_slice())?;
+        lookup.entities.projects(&lookup_id)
     })
     .await
     .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
     .http_err("Failed to create entity", StatusCode::BAD_REQUEST)?;
 
-    Ok(Json(response))
+    Ok(Json(EntityResponse {
+        id: entity_id,
+        display_name,
+        projects: projects
+            .into_iter()
+            .map(|project| EntityProject {
+                id: project.id,
+                display_name: project.display_name,
+                visibility: project.visibility,
+            })
+            .collect(),
+    }))
 }
 
 async fn entity_update_handler(

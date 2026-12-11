@@ -64,6 +64,42 @@ async fn entities_list_respects_team_access() -> Result<()> {
 }
 
 #[tokio::test]
+async fn entity_create_returns_created_memberships() -> Result<()> {
+    let app = common::app();
+    let (queues, _receivers) = common::events();
+    let client = common::TestClient::new(app.clone(), queues);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    app.projects.create(
+        &Project {
+            id: "p".into(),
+            display_name: "Project P".into(),
+            visibility: ProjectVisibility::Private,
+            secret: None,
+        },
+        &[],
+    )?;
+    let cookies = common::login(&client, "admin", "testtest").await;
+    let headers = vec![("cookie".to_string(), common::cookie_header(&cookies))];
+
+    let response = client
+        .post_with_headers(
+            "/api/dashboard/entity",
+            json!({
+                "id": "new-entity",
+                "displayName": "New entity",
+                "projects": ["p"]
+            }),
+            headers,
+        )
+        .await;
+    response.assert_status_success();
+    let body: Value = response.json();
+
+    assert_eq!(body["projects"][0]["id"], "p");
+    Ok(())
+}
+
+#[tokio::test]
 async fn teams_grant_project_read_access() -> Result<()> {
     let app = common::app();
     let (queues, _receivers) = common::events();
