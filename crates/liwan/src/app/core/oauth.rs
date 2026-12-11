@@ -313,7 +313,7 @@ impl LiwanOAuth {
         let mut stmt = conn.prepare_cached(
             "update oauth_tokens set revoked_at = ?2
              where token_hash = ?1 and kind = 'refresh' and revoked_at is null and expires_at > ?3
-               and (?4 is null or client_id = ?4) and resource = ?5
+               and client_id = ?4 and resource = ?5
              returning kind, client_id, username, session_id, scope, resource, expires_at",
         )?;
         stmt.query_row(
@@ -700,5 +700,37 @@ mod tests {
         assert!(oauth.get_token("revoked", TokenKind::Access, now).unwrap().is_none());
         assert!(oauth.get_token("live", TokenKind::Access, now).unwrap().is_some());
         oauth.cleanup(now).unwrap();
+    }
+
+    #[test]
+    fn refresh_rotation_requires_matching_client_id() {
+        let oauth = oauth();
+        let now = ts("2026-01-01T00:00:00Z");
+        let expires_at = ts("2026-01-01T01:00:00Z");
+        oauth
+            .create_token(
+                "refresh-hash",
+                TokenKind::Refresh,
+                "client-1",
+                "alice",
+                "session-1",
+                "openid",
+                "https://example.com",
+                expires_at,
+            )
+            .unwrap();
+
+        // Public clients must identify themselves: a refresh token issued to
+        // client-1 must not rotate when the client id is omitted or wrong.
+        assert!(oauth.rotate_refresh_token("refresh-hash", None, "https://example.com", now).unwrap().is_none());
+        assert!(
+            oauth.rotate_refresh_token("refresh-hash", Some("client-2"), "https://example.com", now).unwrap().is_none()
+        );
+
+        // The failed attempts did not consume the token; its real client can still rotate it.
+        let rotated =
+            oauth.rotate_refresh_token("refresh-hash", Some("client-1"), "https://example.com", now).unwrap().unwrap();
+        assert_eq!(rotated.client_id, "client-1");
+        assert_eq!(rotated.kind, TokenKind::Refresh);
     }
 }

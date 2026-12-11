@@ -789,13 +789,17 @@ async fn token(State(state): State<RouterState>, Form(request): Form<TokenReques
             let Some(refresh_token) = request.refresh_token.as_deref() else {
                 return token_error("invalid_request", "Missing refresh token");
             };
+            // Refresh tokens are bound to the client they were issued to. Public
+            // clients must identify themselves, just as on authorization_code.
+            let Some(client_id) = request.client_id.clone() else {
+                return token_error("invalid_request", "Missing client_id for refresh grant");
+            };
             let hash = blake3::hash(refresh_token.as_bytes()).to_hex().to_string();
             let oauth = state.app.oauth.clone();
             let claim_hash = hash.clone();
-            let client_id = request.client_id.clone();
             let resource = expected_resource.clone();
             let claimed = spawn_blocking(move || {
-                oauth.rotate_refresh_token(&claim_hash, client_id.as_deref(), &resource, Timestamp::now())
+                oauth.rotate_refresh_token(&claim_hash, Some(&client_id), &resource, Timestamp::now())
             })
             .await;
             let stored = match claimed {

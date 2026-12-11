@@ -263,6 +263,38 @@ async fn refresh_token_rotates_and_revoke_ends_access() {
 }
 
 #[tokio::test]
+async fn refresh_without_client_id_is_rejected() {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+    let connected = connect(&app, &client).await;
+
+    let omitted = client
+        .post_form(
+            "/oauth/token",
+            form(&[("grant_type", "refresh_token"), ("refresh_token", &connected.refresh_token)]),
+            vec![],
+        )
+        .await;
+    omitted.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(omitted.json::<Value>()["error"], "invalid_request");
+
+    // The rejected request must not consume the token: the real client can still use it.
+    let rotated = client
+        .post_form(
+            "/oauth/token",
+            form(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &connected.refresh_token),
+                ("client_id", &connected.client_id),
+            ]),
+            vec![],
+        )
+        .await;
+    rotated.assert_status_success();
+}
+
+#[tokio::test]
 async fn wrong_pkce_verifier_is_rejected_and_callback_needs_browser_login() {
     let app = common::app();
     let (tx, _rx) = common::events();
