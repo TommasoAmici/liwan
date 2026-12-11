@@ -42,7 +42,7 @@ merged) into this one.
 | 24 | Inversed property filters drop events missing the property key | `core/reports/shared.rs` | fixed in `44d29f5` (rebased; worktree reused) |
 | 25 | `strict: true` filters still apply LIKE wildcards | `core/reports/shared.rs` | fixed in `ca4c92c` (rebased; worktree reused) |
 | 26 | Empty graph buckets report 0% bounce instead of the no-data default | `core/reports/graph.rs` | fixed in `da37a74` (rebased; worktree reused) |
-| 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | open |
+| 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | fixed in `1e8f79f` (rebased; worktree reused) |
 
 ## Confirmed by the web/admin hunter (second pass)
 
