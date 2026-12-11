@@ -16,6 +16,78 @@ The format is roughly based on the output of `git-cliff` and this project adhere
 Since this is not a library, this changelog focuses on the changes that are relevant to the end-users. For a detailed list of changes, see the commit history, which adheres to [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). New releases are created automatically when a new tag is pushed (Commit message: chore(release): vX.X.X).
 -->
 
+## [v1.12.1] - 2026-12-11
+
+### Bug Fixes
+
+- Exact and inversed report filters now include events with empty fields, and
+  an exact match no longer treats `%` and `_` as wildcards.
+- Funnel steps now match paths literally, so a path containing `%` or `_` counts
+  only the page you named.
+- Empty periods in a graph now show the same bounce rate as a period with no
+  sessions instead of zero.
+- Session and visit durations are no longer lost when a pageview arrives long
+  after the previous one.
+
+#### Accounts and teams
+
+- A username with different capitalization now updates your account, adds you
+  to a team, and revokes your sessions just like the lowercase spelling.
+- You can no longer leave your instance without an administrator by changing
+  the last administrator's role.
+- Finishing setup no longer gets stuck when the setup step reads your account
+  details again.
+- Invalid usernames now show a clear error when creating an account or finishing
+  setup, instead of a server error.
+
+#### Projects and entities
+
+- Renaming a project or entity and changing its memberships now succeed or fail
+  together, so a failed membership change no longer leaves a half-saved rename.
+- Repeating a project or entity id in a membership list no longer fails the
+  whole change.
+- Creating an entity now shows the projects you assigned to it in the reply.
+- Deleting and recreating an entity no longer restores its old collection
+  settings.
+
+#### Visitors and client addresses
+
+- Visitors seen through dual-stack proxies are counted once, whether their
+  address is written as IPv4 or IPv6.
+- Client addresses that include a port in `Forwarded` or `X-Forwarded-For` are
+  now read correctly, and one unparsable hop no longer hides the real visitor.
+- Loopback addresses are no longer recorded as visitor addresses.
+
+#### Administration
+
+- Deleting a missing team or revoking a missing user's sessions now reports not
+  found instead of success, and resetting a missing user's password reports not
+  found instead of a bad request.
+- API key names are limited by characters rather than bytes, so non-Latin names
+  of the same length are accepted.
+
+#### Session durations
+
+- Pageviews sent with session tracking off no longer gain session durations.
+  Existing events keep their recorded durations; the one-time database update
+  runs when Liwan starts.
+- Pruning old events no longer leaves session timing that points at deleted
+  pageviews.
+- A pruning preview now reports the same numbers as applying the prune.
+
+### Security
+
+- External sign-in no longer accepts private or loopback addresses as the
+  identity provider's key endpoint, including IPv6 link-local and `localhost`.
+  Liwan no longer fetches an internal address while a provider is being set up.
+- Changing your password now disconnects your AI agents. Revoking all sessions
+  also revokes their tokens, whichever capitalization of your username you use.
+- An expired or malformed refresh token no longer signs you out of the dashboard
+  or disconnects your other agents. Refreshing a token now requires the client
+  identity, and replaying a rotated token still revokes the token family.
+- The setup token stops working as soon as any account exists, including one
+  created from the command line or through single sign-on.
+
 ## [v1.12.0] - 2026-12-10
 
 ### Features
