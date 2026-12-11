@@ -253,8 +253,11 @@ async fn discover(issuer: IssuerUrl, client: &reqwest::Client) -> Result<CorePro
 }
 
 fn validate_server_endpoint(endpoint: &url::Url, issuer: &IssuerUrl) -> Result<()> {
-    if endpoint_ip(endpoint).is_some_and(is_private_ip) && endpoint.host() != issuer.url().host() {
-        bail!("OIDC provider endpoint cannot target a private IP address");
+    // A name like localhost (or anything under .localhost) is private by name even though it is not an IP literal.
+    let private_endpoint =
+        endpoint_ip(endpoint).is_some_and(is_private_ip) || endpoint.host_str().is_some_and(is_local_domain);
+    if private_endpoint && endpoint.host() != issuer.url().host() {
+        bail!("OIDC provider endpoint cannot target a private address");
     }
     if endpoint.scheme() != "https" {
         let loopback = endpoint.host_str().is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "::1"));
@@ -265,6 +268,10 @@ fn validate_server_endpoint(endpoint: &url::Url, issuer: &IssuerUrl) -> Result<(
         }
     }
     Ok(())
+}
+
+fn is_local_domain(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost")
 }
 
 fn endpoint_ip(endpoint: &url::Url) -> Option<IpAddr> {
@@ -397,6 +404,19 @@ mod tests {
         let issuer = IssuerUrl::new("https://issuer.example".to_string()).unwrap();
         let url = url::Url::parse("https://[::ffff:127.0.0.1]/jwks").unwrap();
         assert!(validate_server_endpoint(&url, &issuer).is_err(), "accepted mapped loopback endpoint");
+    }
+
+    #[test]
+    fn rejects_localhost_endpoints_for_public_issuers() {
+        let issuer = IssuerUrl::new("https://issuer.example".to_string()).unwrap();
+        for endpoint in ["https://localhost/jwks", "https://oauth.localhost/jwks"] {
+            let url = url::Url::parse(endpoint).unwrap();
+            assert!(validate_server_endpoint(&url, &issuer).is_err(), "accepted local endpoint {endpoint}");
+        }
+
+        let loopback_issuer = IssuerUrl::new("http://localhost:9000".to_string()).unwrap();
+        let same_host = url::Url::parse("http://localhost:9000/jwks").unwrap();
+        assert!(validate_server_endpoint(&same_host, &loopback_issuer).is_ok());
     }
 
     #[test]
