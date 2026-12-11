@@ -400,7 +400,7 @@ impl LiwanOAuth {
         Ok(sessions)
     }
 
-    /// Delete expired/revoked records. Kept as a method for service callers.
+    /// Delete expired records. Kept as a method for service callers.
     pub fn cleanup(&self, now: jiff::Timestamp) -> Result<()> {
         cleanup(&self.pool, now)
     }
@@ -415,12 +415,13 @@ pub(crate) fn invalidate_pending_for_user(conn: &rusqlite::Connection, username:
     Ok(())
 }
 
-/// Delete expired/revoked codes and tokens older than `now`.
+/// Delete expired codes and tokens older than `now`. Revoked tokens are kept
+/// until expiry so replay of a rotated refresh token can still be detected.
 pub fn cleanup(pool: &SqlitePool, now: jiff::Timestamp) -> Result<()> {
     let conn = pool.get()?;
     conn.execute("delete from oauth_codes where expires_at <= ?1", [SqlTimestamp(now)])?;
     conn.execute("delete from oauth_authorization_requests where expires_at <= ?1", [SqlTimestamp(now)])?;
-    conn.execute("delete from oauth_tokens where expires_at <= ?1 or revoked_at is not null", [SqlTimestamp(now)])?;
+    conn.execute("delete from oauth_tokens where expires_at <= ?1", [SqlTimestamp(now)])?;
     Ok(())
 }
 
@@ -617,7 +618,7 @@ mod tests {
                 later,
             )
             .unwrap();
-        assert!(oauth.rotate_refresh_token("replayed", None, "https://example.com", now).unwrap().is_some());
+        assert!(oauth.rotate_refresh_token("replayed", Some("client-1"), "https://example.com", now).unwrap().is_some());
         assert_eq!(oauth.revoked_refresh_owner("replayed", now).unwrap().unwrap().session_id, "session-1");
 
         // A live refresh was never consumed, so it is not a replay.
@@ -684,20 +685,19 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_removes_expired_and_revoked_rows() {
+    fn cleanup_removes_expired_rows() {
         let oauth = oauth();
         let now = ts("2026-01-01T00:00:00Z");
         let expires_at = ts("2026-01-01T01:00:00Z");
         oauth
             .create_code("expired-code", "client-1", "https://example.com/cb", "c", "openid", "r", "alice", now)
             .unwrap();
-        oauth.create_token("revoked", TokenKind::Access, "client-1", "alice", "s", "openid", "r", expires_at).unwrap();
-        oauth.revoke_token("revoked", now).unwrap();
+        oauth.create_token("expired", TokenKind::Access, "client-1", "alice", "s", "openid", "r", now).unwrap();
         oauth.create_token("live", TokenKind::Access, "client-1", "alice", "s", "openid", "r", expires_at).unwrap();
 
         oauth.cleanup(now).unwrap();
         assert!(oauth.consume_code("expired-code", now).unwrap().is_none());
-        assert!(oauth.get_token("revoked", TokenKind::Access, now).unwrap().is_none());
+        assert!(oauth.token_owner("expired", TokenKind::Access).unwrap().is_none());
         assert!(oauth.get_token("live", TokenKind::Access, now).unwrap().is_some());
         oauth.cleanup(now).unwrap();
     }
@@ -732,5 +732,34 @@ mod tests {
             oauth.rotate_refresh_token("refresh-hash", Some("client-1"), "https://example.com", now).unwrap().unwrap();
         assert_eq!(rotated.client_id, "client-1");
         assert_eq!(rotated.kind, TokenKind::Refresh);
+    }
+
+    #[test]
+    fn cleanup_keeps_rotated_refresh_tokens_for_replay_detection() {
+        let oauth = oauth();
+        let now = ts("2026-01-01T00:00:00Z");
+        let expires_at = ts("2026-01-01T01:00:00Z");
+        oauth
+            .create_token(
+                "old-hash",
+                TokenKind::Refresh,
+                "client-1",
+                "alice",
+                "session-1",
+                "openid",
+                "https://example.com",
+                expires_at,
+            )
+            .unwrap();
+
+        assert!(oauth.rotate_refresh_token("old-hash", Some("client-1"), "https://example.com", now).unwrap().is_some());
+        assert!(oauth.get_token("old-hash", TokenKind::Refresh, now).unwrap().is_none());
+
+        oauth.cleanup(now).unwrap();
+
+        assert!(
+            oauth.token_owner("old-hash", TokenKind::Refresh).unwrap().is_some(),
+            "a rotated but unexpired refresh token must remain discoverable to detect replay"
+        );
     }
 }
