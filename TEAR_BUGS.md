@@ -63,7 +63,7 @@ merged) into this one.
 |---|---|---|---|
 | 36 | OIDC discovery accepts IPv6 link-local JWKS endpoints (SSRF) | `core/external_auth/provider.rs` | fixed in `b7b3361` (rebased; worktree reused) |
 | 37 | OIDC discovery accepts IPv4-mapped loopback endpoints | `core/external_auth/provider.rs` | fixed in `ef8b7c4` (rebased; worktree reused) |
-| 38 | OIDC discovery accepts `localhost` by name for a public issuer | `core/external_auth/provider.rs` | open |
+| 38 | OIDC discovery accepts `localhost` by name for a public issuer | `core/external_auth/provider.rs` | fixed in `7499f79` (rebased; worktree reused) |
 | 39 | IPv4-mapped IPv6 visitor is split into a second visitor group | `utils/hash.rs` | fixed in `bfb57cf` (rebased; worktree reused) |
 | 40 | CIDR masking ignores `ipv4_prefix` for mapped IPv6 peers | `utils/hash.rs` | open |
 | 41 | Valid `Forwarded`/XFF values with ports are discarded | `utils/ip_headers.rs` | open |
