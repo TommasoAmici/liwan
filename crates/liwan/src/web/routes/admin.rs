@@ -972,22 +972,15 @@ async fn entity_update_handler(
     Admin(_): Admin,
     Json(entity): Json<UpdateEntityRequest>,
 ) -> ApiResult<impl IntoApiResponse> {
-    if let Some(display_name) = entity.display_name {
-        let lookup = app.app.clone();
-        let entity_id = entity_id.clone();
-        tokio::task::spawn_blocking(move || lookup.entities.update(&Entity { id: entity_id, display_name }))
-            .await
-            .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
-            .http_err("Failed to update entity", StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
-
-    if let Some(projects) = entity.projects {
-        let lookup = app.app.clone();
-        tokio::task::spawn_blocking(move || lookup.entities.update_projects(&entity_id, projects.as_slice()))
-            .await
-            .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
-            .http_err("Failed to update entity projects", StatusCode::BAD_REQUEST)?;
-    }
+    let lookup = app.app.clone();
+    let display_name = entity.display_name.clone();
+    let projects = entity.projects.clone();
+    tokio::task::spawn_blocking(move || {
+        lookup.entities.update_details(&entity_id, display_name.as_deref(), projects.as_deref())
+    })
+    .await
+    .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
+    .http_err("Failed to update entity", StatusCode::BAD_REQUEST)?;
 
     Ok(empty_response())
 }

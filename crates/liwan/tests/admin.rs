@@ -387,6 +387,33 @@ async fn relationship_updates_are_atomic() -> Result<()> {
 }
 
 #[tokio::test]
+async fn entity_update_keeps_display_name_when_projects_are_invalid() -> Result<()> {
+    let app = common::app();
+    let (queues, _receivers) = common::events();
+    let client = common::TestClient::new(app.clone(), queues);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    let cookies = common::login(&client, "admin", "testtest").await;
+    let headers = || vec![("cookie".into(), common::cookie_header(&cookies))];
+
+    app.entities.create(&Entity { id: "e".into(), display_name: "Original".into() }, &[])?;
+
+    client
+        .put_with_headers(
+            "/api/dashboard/entity/e",
+            json!({ "displayName": "Hacked", "projects": ["ghost"] }),
+            headers(),
+        )
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+
+    let entities = app.entities.all()?;
+    let entity = entities.iter().find(|entity| entity.id == "e").expect("entity e");
+    assert_eq!(entity.display_name, "Original");
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn pruning_supports_dry_run_and_is_idempotent() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();

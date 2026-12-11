@@ -94,6 +94,44 @@ impl LiwanEntities {
         Ok(())
     }
 
+    /// Update an entity's display name and/or project memberships in one transaction.
+    ///
+    /// A missing project aborts the whole update, so a rejected membership change
+    /// never leaves a partially applied rename behind.
+    pub fn update_details(
+        &self,
+        entity_id: &str,
+        display_name: Option<&str>,
+        project_ids: Option<&[String]>,
+    ) -> Result<()> {
+        let mut conn = self.pool.get()?;
+        let tx = conn.transaction()?;
+        if let Some(display_name) = display_name {
+            let changed = tx.execute(
+                "update entities set display_name = ? where id = ?",
+                rusqlite::params![display_name, entity_id],
+            )?;
+            if changed == 0 {
+                bail!("entity not found: {entity_id}");
+            }
+        }
+        if let Some(project_ids) = project_ids {
+            tx.execute("delete from project_entities where entity_id = ?", rusqlite::params![entity_id])?;
+            let mut exists = tx.prepare_cached("select 1 from projects where id = ? limit 1")?;
+            for project_id in project_ids {
+                if !exists.exists([project_id])? {
+                    bail!("project not found: {project_id}");
+                }
+                tx.execute(
+                    "insert into project_entities (project_id, entity_id) values (:project_id, :entity_id)",
+                    rusqlite::named_params! { ":project_id": project_id, ":entity_id": entity_id },
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Delete an entity without removing associated events
     pub fn delete(&self, id: &str) -> Result<()> {
         let mut conn = self.pool.get()?;
