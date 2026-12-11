@@ -140,6 +140,18 @@ async fn teams_grant_project_read_access() -> Result<()> {
 }
 
 #[tokio::test]
+async fn deleting_a_missing_team_returns_not_found() -> Result<()> {
+    let app = common::app();
+    let (queues, _receivers) = common::events();
+    let client = common::TestClient::new(app.clone(), queues);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    let admin = common::login(&client, "admin", "testtest").await;
+    let admin_headers = vec![("cookie".into(), common::cookie_header(&admin))];
+    client.delete_with_headers("/api/dashboard/team/ghost", admin_headers).await.assert_status(StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
 async fn internal_projects_require_a_session() -> Result<()> {
     let app = common::app();
     let (queues, _receivers) = common::events();

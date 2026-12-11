@@ -418,10 +418,19 @@ async fn team_delete_handler(
     Path(team_id): Path<String>,
     Admin(_): Admin,
 ) -> ApiResult<impl IntoApiResponse> {
-    tokio::task::spawn_blocking(move || app.teams.delete(&team_id))
-        .await
-        .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
-        .http_err("Failed to delete team", StatusCode::INTERNAL_SERVER_ERROR)?;
+    let deleted = tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
+        if !app.teams.all()?.iter().any(|team| team.id == team_id) {
+            return Ok(false);
+        }
+        app.teams.delete(&team_id)?;
+        Ok(true)
+    })
+    .await
+    .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
+    .http_err("Failed to delete team", StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !deleted {
+        http_bail!(StatusCode::NOT_FOUND, "Team not found");
+    }
     Ok(empty_response())
 }
 
