@@ -21,7 +21,7 @@ merged) into this one.
 | 8 | `projects.update_entities` rejects duplicate entity ids | `core/projects.rs` | fixed in `1a6ca2f` (rebased) |
 | 9 | `entities.update` reports success for a missing id | `core/entities.rs` | fixed in `0989acd` (rebased) |
 | 10 | `projects.update` reports success for a missing id | `core/projects.rs` | fixed in `17923f7` (rebased) |
-| 11 | `entities.delete` / `projects.delete` report success for missing ids | `core/entities.rs`, `core/projects.rs` | open |
+| 11 | `entities.delete` / `projects.delete` report success for missing ids | `core/entities.rs`, `core/projects.rs` | fixed in `a4f0a2e` (rebased) |
 | 12 | `users.update` can demote the last admin, bypassing the delete guard | `core/users.rs` | fixed in `030e683` (rebased) |
 | 13 | `entities.delete` leaves per-entity settings in the cache, resurrected on recreation | `core/entities.rs`, `core/settings.rs` | fixed in `d018847` (rebased; test conflict resolved) |
 | 14 | `users.update_password` leaves existing OAuth/MCP tokens valid | `core/users.rs` | fixed in `20d1197` (rebased) |
