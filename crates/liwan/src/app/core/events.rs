@@ -448,6 +448,7 @@ fn update_changed_visitors(
                 select rowid, entity_id, visitor_group_id, created_at
                 from events
                 where event = 'pageview'
+                    and track_sessions
                     and entity_id in ({entity_vars})
                     and visitor_group_id in ({visitor_vars})
                     and created_at >= ?::timestamp - interval '30 minutes'
@@ -492,7 +493,7 @@ fn update_entity_events(
             filtered_events as (
                 select rowid, entity_id, visitor_group_id, created_at
                 from events
-                where event = 'pageview' and entity_id in ({entity_vars}) and created_at >= ?::timestamp - interval '30 minutes'
+                where event = 'pageview' and track_sessions and entity_id in ({entity_vars}) and created_at >= ?::timestamp - interval '30 minutes'
             ),
             cte as (
                 select
@@ -715,6 +716,30 @@ mod tests {
         assert_eq!(rows[0].2, Some(120.0));
         assert_eq!(rows[1], ("signup".into(), None, None));
         assert_eq!(rows[2].1, Some(120.0));
+    }
+
+    #[test]
+    fn untracked_pageviews_stay_out_of_session_intervals() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let first = Timestamp::now() - SignedDuration::from_mins(2);
+        let second = first + SignedDuration::from_secs(60);
+        let mut untracked = event(first);
+        untracked.track_sessions = false;
+        app.events.append(vec![untracked, event(second)].into_iter()).unwrap();
+
+        let conn = app.events_conn().unwrap();
+        let rows = conn
+            .prepare(
+                "select epoch(time_from_last_event)::bigint, epoch(time_to_next_event)::bigint from events order by created_at",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)))
+            .unwrap()
+            .collect::<DuckResult<Vec<_>>>()
+            .unwrap();
+        // The untracked pageview must keep both interval fields null, and it
+        // must not become the previous pageview of the tracked one.
+        assert_eq!(rows, vec![(None, None), (None, None)]);
     }
 
     #[test]

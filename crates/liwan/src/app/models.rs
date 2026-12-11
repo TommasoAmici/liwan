@@ -758,6 +758,7 @@ macro_rules! event_params {
             $event.orientation,
             None::<$crate::utils::timestamp::SqlTimestamp>,
             $event.properties(),
+            $event.track_sessions,
         ]
     };
 }
