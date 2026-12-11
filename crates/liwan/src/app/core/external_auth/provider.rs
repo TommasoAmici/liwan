@@ -13,6 +13,7 @@ use openidconnect::{
     },
 };
 use serde::{Deserialize, Serialize};
+use url::Host;
 
 use super::{ExternalAuthProvider, ExternalAuthSettings, ExternalIdentity, http};
 
@@ -252,9 +253,7 @@ async fn discover(issuer: IssuerUrl, client: &reqwest::Client) -> Result<CorePro
 }
 
 fn validate_server_endpoint(endpoint: &url::Url, issuer: &IssuerUrl) -> Result<()> {
-    if endpoint.host_str().and_then(|host| host.parse::<IpAddr>().ok()).is_some_and(is_private_ip)
-        && endpoint.host_str() != issuer.url().host_str()
-    {
+    if endpoint_ip(endpoint).is_some_and(is_private_ip) && endpoint.host() != issuer.url().host() {
         bail!("OIDC provider endpoint cannot target a private IP address");
     }
     if endpoint.scheme() != "https" {
@@ -268,6 +267,15 @@ fn validate_server_endpoint(endpoint: &url::Url, issuer: &IssuerUrl) -> Result<(
     Ok(())
 }
 
+fn endpoint_ip(endpoint: &url::Url) -> Option<IpAddr> {
+    match endpoint.host() {
+        Some(Host::Ipv4(address)) => Some(IpAddr::V4(address)),
+        Some(Host::Ipv6(address)) => Some(IpAddr::V6(address)),
+        Some(Host::Domain(host)) => host.parse().ok(),
+        None => None,
+    }
+}
+
 fn is_private_ip(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => {
@@ -277,7 +285,12 @@ fn is_private_ip(address: IpAddr) -> bool {
                 || address.is_broadcast()
                 || address.is_unspecified()
         }
-        IpAddr::V6(address) => address.is_loopback() || address.is_unspecified() || address.is_unique_local(),
+        IpAddr::V6(address) => {
+            address.is_loopback()
+                || address.is_unicast_link_local()
+                || address.is_unspecified()
+                || address.is_unique_local()
+        }
     }
 }
 
@@ -362,5 +375,28 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(incomplete.group_values("groups"), (None, true));
+    }
+
+    #[test]
+    fn rejects_private_ipv6_endpoints() {
+        let issuer = IssuerUrl::new("https://issuer.example".to_string()).unwrap();
+        for endpoint in ["https://[fe80::1]/jwks", "https://[::1]/jwks", "https://[fc00::1]/jwks", "https://[::]/jwks"]
+        {
+            let url = url::Url::parse(endpoint).unwrap();
+            assert!(validate_server_endpoint(&url, &issuer).is_err(), "accepted private endpoint {endpoint}");
+        }
+    }
+
+    #[test]
+    fn accepts_public_and_issuer_host_endpoints() {
+        let issuer = IssuerUrl::new("https://issuer.example".to_string()).unwrap();
+        for endpoint in ["https://jwks.example/jwks", "https://[2606:4700::1111]/jwks"] {
+            let url = url::Url::parse(endpoint).unwrap();
+            assert!(validate_server_endpoint(&url, &issuer).is_ok(), "rejected public endpoint {endpoint}");
+        }
+
+        let loopback_issuer = IssuerUrl::new("https://[fe80::1]".to_string()).unwrap();
+        let same_host = url::Url::parse("https://[fe80::1]/jwks").unwrap();
+        assert!(validate_server_endpoint(&same_host, &loopback_issuer).is_ok());
     }
 }
