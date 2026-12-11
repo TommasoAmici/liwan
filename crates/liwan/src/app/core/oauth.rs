@@ -618,7 +618,9 @@ mod tests {
                 later,
             )
             .unwrap();
-        assert!(oauth.rotate_refresh_token("replayed", Some("client-1"), "https://example.com", now).unwrap().is_some());
+        assert!(
+            oauth.rotate_refresh_token("replayed", Some("client-1"), "https://example.com", now).unwrap().is_some()
+        );
         assert_eq!(oauth.revoked_refresh_owner("replayed", now).unwrap().unwrap().session_id, "session-1");
 
         // A live refresh was never consumed, so it is not a replay.
@@ -752,7 +754,9 @@ mod tests {
             )
             .unwrap();
 
-        assert!(oauth.rotate_refresh_token("old-hash", Some("client-1"), "https://example.com", now).unwrap().is_some());
+        assert!(
+            oauth.rotate_refresh_token("old-hash", Some("client-1"), "https://example.com", now).unwrap().is_some()
+        );
         assert!(oauth.get_token("old-hash", TokenKind::Refresh, now).unwrap().is_none());
 
         oauth.cleanup(now).unwrap();

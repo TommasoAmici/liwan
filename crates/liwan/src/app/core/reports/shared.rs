@@ -102,100 +102,100 @@ pub(super) fn build_filter_clause(filters: &[DimensionFilter]) -> Result<(String
     }
 
     let filter_clauses = filters
-		.iter()
-		.map(|filter| {
-			if filter.dimension == Dimension::Property {
-				params.push(filter.key.clone());
-			}
+        .iter()
+        .map(|filter| {
+            if filter.dimension == Dimension::Property {
+                params.push(filter.key.clone());
+            }
 
-			let filter_value = match (filter.value.clone(), filter.filter_type, filter.inversed.unwrap_or(false)) {
-				(Some(value), filter_type, inversed) => {
-					params.push(value);
+            let filter_value = match (filter.value.clone(), filter.filter_type, filter.inversed.unwrap_or(false)) {
+                (Some(value), filter_type, inversed) => {
+                    params.push(value);
 
-					let strict = filter.strict.unwrap_or(false);
-					// `like` and `ilike` turn '%' and '_' into wildcards. Strict filters
-					// match their value literally, so use comparisons and string
-					// functions that take the column as an argument instead. As before,
-					// non-strict filters are case-insensitive and strict ones are not.
-					let mut sql = match (filter_type, strict) {
-						(FilterType::Equal, false) => "{col} ilike ?".to_owned(),
-						(FilterType::Equal, true) => "{col} = ?".to_owned(),
-						(FilterType::Contains, false) => "{col} ilike '%' || ? || '%'".to_owned(),
-						(FilterType::Contains, true) => "strpos({col}, ?) > 0".to_owned(),
-						(FilterType::StartsWith, false) => "{col} ilike ? || '%'".to_owned(),
-						(FilterType::StartsWith, true) => "starts_with({col}, ?)".to_owned(),
-						(FilterType::EndsWith, false) => "{col} ilike '%' || ?".to_owned(),
-						(FilterType::EndsWith, true) => "ends_with({col}, ?)".to_owned(),
-						_ => bail!("Invalid filter type for value"),
-					};
+                    let strict = filter.strict.unwrap_or(false);
+                    // `like` and `ilike` turn '%' and '_' into wildcards. Strict filters
+                    // match their value literally, so use comparisons and string
+                    // functions that take the column as an argument instead. As before,
+                    // non-strict filters are case-insensitive and strict ones are not.
+                    let mut sql = match (filter_type, strict) {
+                        (FilterType::Equal, false) => "{col} ilike ?".to_owned(),
+                        (FilterType::Equal, true) => "{col} = ?".to_owned(),
+                        (FilterType::Contains, false) => "{col} ilike '%' || ? || '%'".to_owned(),
+                        (FilterType::Contains, true) => "strpos({col}, ?) > 0".to_owned(),
+                        (FilterType::StartsWith, false) => "{col} ilike ? || '%'".to_owned(),
+                        (FilterType::StartsWith, true) => "starts_with({col}, ?)".to_owned(),
+                        (FilterType::EndsWith, false) => "{col} ilike '%' || ?".to_owned(),
+                        (FilterType::EndsWith, true) => "ends_with({col}, ?)".to_owned(),
+                        _ => bail!("Invalid filter type for value"),
+                    };
 
-					if inversed {
-						// A NULL column makes the predicate NULL, so the row is dropped.
-						// `is not true` keeps the inversion but includes those rows.
-						sql = format!("{sql} is not true");
-					}
-					sql
-				}
-				(None, FilterType::IsNull, false) => "{col} is null".into(),
-				(None, FilterType::IsNull, true) => "{col} is not null".into(),
-				(None, FilterType::IsTrue, false) => "{col} is true".into(),
-				(None, FilterType::IsTrue, true) => "{col} is not true".into(),
-				(None, FilterType::IsFalse, false) => "{col} is false".into(),
-				(None, FilterType::IsFalse, true) => "{col} is not false".into(),
-				_ => bail!("Invalid filter type for value"),
-			};
+                    if inversed {
+                        // A NULL column makes the predicate NULL, so the row is dropped.
+                        // `is not true` keeps the inversion but includes those rows.
+                        sql = format!("{sql} is not true");
+                    }
+                    sql
+                }
+                (None, FilterType::IsNull, false) => "{col} is null".into(),
+                (None, FilterType::IsNull, true) => "{col} is not null".into(),
+                (None, FilterType::IsTrue, false) => "{col} is true".into(),
+                (None, FilterType::IsTrue, true) => "{col} is not true".into(),
+                (None, FilterType::IsFalse, false) => "{col} is false".into(),
+                (None, FilterType::IsFalse, true) => "{col} is not false".into(),
+                _ => bail!("Invalid filter type for value"),
+            };
 
-			if filter.dimension == Dimension::Mobile
-				&& !(filter.filter_type == FilterType::IsFalse || filter.filter_type == FilterType::IsTrue)
-			{
-				bail!("Invalid filter type for boolean dimension");
-			}
+            if filter.dimension == Dimension::Mobile
+                && !(filter.filter_type == FilterType::IsFalse || filter.filter_type == FilterType::IsTrue)
+            {
+                bail!("Invalid filter type for boolean dimension");
+            }
 
-			if filter.dimension != Dimension::Mobile
-				&& (filter.filter_type == FilterType::IsFalse || filter.filter_type == FilterType::IsTrue)
-			{
-				bail!("Invalid filter type for string dimension");
-			}
+            if filter.dimension != Dimension::Mobile
+                && (filter.filter_type == FilterType::IsFalse || filter.filter_type == FilterType::IsTrue)
+            {
+                bail!("Invalid filter type for string dimension");
+            }
 
-			let with_column = |column: &str| filter_value.replace("{col}", column);
-			Ok(match filter.dimension {
-				Dimension::Url => with_column("concat(fqdn, path)"),
-				Dimension::UrlEntry => format!(
-					"(time_from_last_event is null or time_from_last_event > {SESSION_DURATION_SQL}) and {}",
-					with_column("concat(fqdn, path)")
-				),
-				Dimension::UrlExit => format!(
-					"(time_to_next_event is null or time_to_next_event > {SESSION_DURATION_SQL}) and {}",
-					with_column("concat(fqdn, path)")
-				),
-				Dimension::Path => with_column("path"),
-				Dimension::Fqdn => with_column("fqdn"),
-				Dimension::Referrer => with_column("referrer"),
-				Dimension::Platform => with_column("platform"),
-				Dimension::Browser => with_column("browser"),
-				Dimension::Mobile => with_column("mobile"),
-				Dimension::Country => with_column("country"),
-				Dimension::City => with_column("city"),
-				Dimension::UtmSource => with_column("utm_source"),
-				Dimension::UtmMedium => with_column("utm_medium"),
-				Dimension::UtmCampaign => with_column("utm_campaign"),
-				Dimension::UtmContent => with_column("utm_content"),
-				Dimension::UtmTerm => with_column("utm_term"),
-				Dimension::ScreenWidth => with_column("screen_width"),
-				Dimension::Orientation => with_column("orientation"),
-				Dimension::Property if filter.filter_type == FilterType::IsNull => format!(
-					"map_contains(properties, ?) is {}true",
-					if filter.inversed.unwrap_or(false) { "" } else { "not " }
-				),
-				Dimension::Property if filter.inversed.unwrap_or(false) => {
-					// A missing key or NULL properties map yields NULL from map_extract_value.
-					// Inverting a NULL predicate would drop the event; treat it as a match.
-					format!("coalesce({}, true)", with_column("map_extract_value(properties, ?)"))
-				}
-				Dimension::Property => with_column("map_extract_value(properties, ?)"),
-			})
-		})
-		.collect::<Result<Vec<String>>>()?;
+            let with_column = |column: &str| filter_value.replace("{col}", column);
+            Ok(match filter.dimension {
+                Dimension::Url => with_column("concat(fqdn, path)"),
+                Dimension::UrlEntry => format!(
+                    "(time_from_last_event is null or time_from_last_event > {SESSION_DURATION_SQL}) and {}",
+                    with_column("concat(fqdn, path)")
+                ),
+                Dimension::UrlExit => format!(
+                    "(time_to_next_event is null or time_to_next_event > {SESSION_DURATION_SQL}) and {}",
+                    with_column("concat(fqdn, path)")
+                ),
+                Dimension::Path => with_column("path"),
+                Dimension::Fqdn => with_column("fqdn"),
+                Dimension::Referrer => with_column("referrer"),
+                Dimension::Platform => with_column("platform"),
+                Dimension::Browser => with_column("browser"),
+                Dimension::Mobile => with_column("mobile"),
+                Dimension::Country => with_column("country"),
+                Dimension::City => with_column("city"),
+                Dimension::UtmSource => with_column("utm_source"),
+                Dimension::UtmMedium => with_column("utm_medium"),
+                Dimension::UtmCampaign => with_column("utm_campaign"),
+                Dimension::UtmContent => with_column("utm_content"),
+                Dimension::UtmTerm => with_column("utm_term"),
+                Dimension::ScreenWidth => with_column("screen_width"),
+                Dimension::Orientation => with_column("orientation"),
+                Dimension::Property if filter.filter_type == FilterType::IsNull => format!(
+                    "map_contains(properties, ?) is {}true",
+                    if filter.inversed.unwrap_or(false) { "" } else { "not " }
+                ),
+                Dimension::Property if filter.inversed.unwrap_or(false) => {
+                    // A missing key or NULL properties map yields NULL from map_extract_value.
+                    // Inverting a NULL predicate would drop the event; treat it as a match.
+                    format!("coalesce({}, true)", with_column("map_extract_value(properties, ?)"))
+                }
+                Dimension::Property => with_column("map_extract_value(properties, ?)"),
+            })
+        })
+        .collect::<Result<Vec<String>>>()?;
 
     Ok((format!("and ({})", filter_clauses.join(" and ")), params))
 }

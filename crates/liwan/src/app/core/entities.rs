@@ -66,7 +66,8 @@ impl LiwanEntities {
     pub fn update(&self, entity: &models::Entity) -> Result<models::Entity> {
         let conn = self.pool.get()?;
         let mut stmt = conn.prepare_cached("update entities set display_name = :display_name where id = :id")?;
-        let updated = stmt.execute(rusqlite::named_params! { ":display_name": entity.display_name, ":id": entity.id })?;
+        let updated =
+            stmt.execute(rusqlite::named_params! { ":display_name": entity.display_name, ":id": entity.id })?;
         if updated == 0 {
             bail!("entity not found: {}", entity.id);
         }
@@ -248,10 +249,7 @@ mod tests {
     fn update_rejects_missing_entity() {
         let app = Liwan::new_memory(Config::default()).unwrap();
 
-        let result = app.entities.update(&models::Entity {
-            id: "missing".into(),
-            display_name: "Missing".into(),
-        });
+        let result = app.entities.update(&models::Entity { id: "missing".into(), display_name: "Missing".into() });
 
         assert!(result.is_err(), "updating a missing entity must fail");
     }

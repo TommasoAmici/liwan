@@ -877,10 +877,7 @@ mod tests {
         // v's pageview at t=25 minutes is a boundary row whose predecessor at
         // t=0 falls outside the lookback measured from the batch at t=36 minutes.
         let mut batch: Vec<Event> = (0..MAX_VISITOR_SCOPE)
-            .map(|visitor| Event {
-                visitor_group_id: format!("bulk-{visitor}"),
-                ..event(batch_time)
-            })
+            .map(|visitor| Event { visitor_group_id: format!("bulk-{visitor}"), ..event(batch_time) })
             .collect();
         batch.push(event(batch_time));
         assert!(batch.len() > MAX_VISITOR_SCOPE);
