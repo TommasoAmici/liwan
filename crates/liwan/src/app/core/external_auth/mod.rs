@@ -503,7 +503,7 @@ impl LiwanExternalAuth {
                 }
             }
         }
-        for team_id in settings.default_team_id.iter().chain(settings.group_team_mappings.iter().map(|m| &m.team_id)) {
+        for &team_id in &teams {
             if !transaction.prepare_cached("select 1 from teams where id = ?")?.exists([team_id])? {
                 bail!("team not found: {team_id}");
             }
@@ -787,6 +787,32 @@ mod tests {
         app.teams.delete(&settings.group_team_mappings[0].team_id).unwrap();
         assert!(app.external_auth.create_user(&identity, &settings).is_err());
         assert!(app.external_auth.find_user(&identity.provider_key, &identity.subject).unwrap().is_none());
+    }
+
+    #[test]
+    fn ignores_dangling_team_mappings_for_unrelated_groups() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let stale_team = app.teams.create("Engineering").unwrap();
+        let mut settings = app.external_auth.settings().unwrap();
+        settings.group_team_mappings =
+            vec![GroupTeamMapping { group_id: "engineering".into(), team_id: stale_team.clone() }];
+        app.teams.delete(&stale_team).unwrap();
+
+        let identity = ExternalIdentity {
+            provider_key: "https://issuer.example".to_string(),
+            subject: "unrelated-member".to_string(),
+            username_hint: Some("unrelated".to_string()),
+            display_name: None,
+            groups: Some(vec!["unrelated".to_string()]),
+            groups_overage: false,
+        };
+
+        let username = app.external_auth.create_user(&identity, &settings).unwrap();
+        assert_eq!(
+            app.external_auth.find_user(&identity.provider_key, &identity.subject).unwrap(),
+            Some(username.clone())
+        );
+        assert!(app.teams.all().unwrap().iter().all(|team| !team.users.contains(&username)));
     }
 
     #[test]
