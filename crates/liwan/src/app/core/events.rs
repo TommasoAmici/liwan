@@ -324,6 +324,29 @@ impl LiwanEvents {
                     "delete from events where entity_id = $entity_id and created_at < $cutoff::timestamp",
                     duckdb::named_params! { "entity_id": entity_id, "cutoff": cutoff },
                 )?;
+                if stats.deleted_events > 0 {
+                    // The earliest surviving pageview of a visitor may still hold an
+                    // interval measured against a pageview the delete just removed.
+                    // There is no predecessor left to measure from, so clear it.
+                    conn.execute(
+                        "--sql
+                        with earliest as (
+                            select rowid from (
+                                select
+                                    rowid,
+                                    row_number() over (
+                                        partition by visitor_group_id order by created_at, rowid
+                                    ) as rn
+                                from events
+                                where entity_id = ? and event = 'pageview' and track_sessions
+                            ) where rn = 1
+                        )
+                        update events set time_from_last_event = null
+                        from earliest
+                        where events.rowid = earliest.rowid and events.time_from_last_event is not null",
+                        params![entity_id],
+                    )?;
+                }
             }
         }
 
@@ -884,6 +907,48 @@ mod tests {
         };
         assert_eq!(remaining(&dry_app), 1, "a dry run must not mutate events");
         assert_eq!(remaining(&applied_app), 0, "an applied prune must still delete old events");
+    }
+
+    #[test]
+    fn retention_prune_clears_stale_interval_on_earliest_survivor() {
+        use crate::app::models::{DataRetention, GeoDetail, ResolvedCollectionSettings, VisitorGroupMode};
+
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let now = Timestamp::now();
+        let older = now - SignedDuration::from_hours(24) - SignedDuration::from_mins(1);
+        let survivor = now - SignedDuration::from_hours(24) + SignedDuration::from_mins(1);
+        app.events.append(vec![event(older), event(survivor)].into_iter()).unwrap();
+
+        let interval = || -> Option<i64> {
+            app.events_conn()
+                .unwrap()
+                .query_row(
+                    "select epoch(time_from_last_event)::bigint from events
+                     where event = 'pageview' order by created_at desc limit 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(interval(), Some(120), "the survivor's two-minute gap is a session interval before pruning");
+
+        let settings = ResolvedCollectionSettings {
+            visitor_group_mode: VisitorGroupMode::Accurate,
+            track_sessions: true,
+            track_utm_params: true,
+            track_geo: GeoDetail::City,
+            data_retention: DataRetention::Days(std::num::NonZeroU32::new(1).unwrap()),
+            allowed_hostnames: Vec::new(),
+            ingest_drop_rules: Vec::new(),
+        };
+
+        let dry_stats = app.events.prune_entity("entity-1", &settings, true).unwrap();
+        assert_eq!(dry_stats.deleted_events, 1);
+        assert_eq!(interval(), Some(120), "a dry run must not clear the interval");
+
+        let stats = app.events.prune_entity("entity-1", &settings, false).unwrap();
+        assert_eq!(stats.deleted_events, 1);
+        assert_eq!(interval(), None, "the survivor's predecessor was deleted, so its interval must be cleared");
     }
 
     #[test]
