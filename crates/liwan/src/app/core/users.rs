@@ -177,6 +177,7 @@ impl LiwanUsers {
             [&username, session_id.unwrap_or_default()],
         )?;
         crate::app::core::oauth::invalidate_pending_for_user(&tx, &username)?;
+        tx.execute("delete from oauth_tokens where lower(username) = ?", [&username])?;
         tx.commit()?;
         Ok(true)
     }
@@ -205,8 +206,9 @@ impl LiwanUsers {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::{Liwan, models::UserRole};
+    use crate::app::{Liwan, TokenKind, models::UserRole};
     use crate::config::Config;
+    use jiff::{SignedDuration, Timestamp};
 
     #[test]
     fn update_matches_existing_user_with_different_mixed_case_spelling() {
@@ -217,5 +219,30 @@ mod tests {
 
         assert!(updated, "updating an existing account with a different mixed-case spelling should succeed");
         assert_eq!(app.users.get("mixedcase").unwrap().role, UserRole::Admin);
+    }
+
+    #[test]
+    fn update_password_revokes_existing_agent_tokens() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.users.create("alice", "old-password", UserRole::User).unwrap();
+        let now = "2026-01-01T00:00:00Z".parse::<Timestamp>().unwrap();
+        app.oauth
+            .create_token(
+                "token-hash",
+                TokenKind::Access,
+                "client-1",
+                "alice",
+                "session-1",
+                "openid",
+                "https://example.com",
+                now + SignedDuration::from_hours(1),
+            )
+            .unwrap();
+        assert!(app.oauth.get_token("token-hash", TokenKind::Access, now).unwrap().is_some());
+
+        let updated = app.users.update_password("alice", "new-password", Some("old-password"), None).unwrap();
+
+        assert!(updated);
+        assert!(app.oauth.get_token("token-hash", TokenKind::Access, now).unwrap().is_none());
     }
 }
