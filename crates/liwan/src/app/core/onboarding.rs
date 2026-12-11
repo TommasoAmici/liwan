@@ -38,6 +38,7 @@ impl Drop for RestoreOnDrop<'_> {
 #[derive(Clone)]
 pub struct LiwanOnboarding {
     token: Arc<Mutex<State>>,
+    pool: SqlitePool,
 }
 
 impl LiwanOnboarding {
@@ -50,7 +51,7 @@ impl LiwanOnboarding {
         };
         let state = token.map(State::Ready).unwrap_or(State::Empty);
 
-        Ok(Self { token: Arc::new(Mutex::new(state)) })
+        Ok(Self { token: Arc::new(Mutex::new(state)), pool: pool.clone() })
     }
 
     /// Get the onboarding token, if it exists
@@ -79,6 +80,17 @@ impl LiwanOnboarding {
             *state = State::InFlight(token);
         }
 
+        // An account may have been created since startup by another path (CLI, SSO),
+        // so re-check before accepting the token and clear it if one now exists.
+        let onboarded = {
+            let conn = self.pool.get()?;
+            conn.prepare("select 1 from users limit 1")?.exists([])?
+        };
+        if onboarded {
+            *self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = State::Empty;
+            return Ok(false);
+        }
+
         // The caller's closure runs without the lock, so it may call token() or
         // clear() on this instance. The guard restores the token if setup fails
         // or panics; a clear() in the meantime wins because the state is Empty.
@@ -96,23 +108,33 @@ impl LiwanOnboarding {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        app::{Liwan, models::UserRole},
+        config::Config,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn with_token() -> LiwanOnboarding {
-        LiwanOnboarding { token: Arc::new(Mutex::new(State::Ready("token".to_string()))) }
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        LiwanOnboarding {
+            token: Arc::new(Mutex::new(State::Ready("token".to_string()))),
+            pool: app.onboarding.pool.clone(),
+        }
     }
 
     #[test]
     fn complete_allows_only_one_setup() {
-        let onboarding = with_token();
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let token = app.onboarding.token().unwrap();
         let setup_count = Arc::new(AtomicUsize::new(0));
         let attempts = (0..2)
             .map(|_| {
-                let onboarding = onboarding.clone();
+                let onboarding = app.onboarding.clone();
                 let setup_count = setup_count.clone();
+                let token = token.clone();
                 std::thread::spawn(move || {
                     onboarding
-                        .complete_setup("token", || {
+                        .complete_setup(&token, || {
                             setup_count.fetch_add(1, Ordering::Relaxed);
                             Ok(())
                         })
@@ -128,10 +150,31 @@ mod tests {
 
     #[test]
     fn complete_keeps_token_when_setup_fails() {
-        let onboarding = with_token();
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let token = app.onboarding.token().unwrap();
 
-        assert!(onboarding.complete_setup("token", || anyhow::bail!("failed")).is_err());
-        assert_eq!(onboarding.token().as_deref(), Some("token"));
+        assert!(app.onboarding.complete_setup(&token, || anyhow::bail!("failed")).is_err());
+        assert_eq!(app.onboarding.token().as_deref(), Some(token.as_str()));
+    }
+
+    #[test]
+    fn complete_rejects_token_when_user_was_created_by_another_path() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let token = app.onboarding.token().expect("a fresh app should have an onboarding token");
+
+        // An account is created outside of onboarding (e.g. via the CLI or SSO)
+        // after the onboarding token was sampled at startup.
+        app.users.create("cli-user", "password", UserRole::User).unwrap();
+
+        // The now-stale token must not be able to complete setup.
+        let completed = app
+            .onboarding
+            .complete_setup(&token, || app.users.create("setup-admin", "password", UserRole::Admin))
+            .unwrap();
+
+        assert!(!completed, "onboarding must stop once any account exists");
+        assert!(app.onboarding.token().is_none(), "the stale token must be cleared");
+        assert!(app.users.get("setup-admin").is_err(), "setup must not create an account");
     }
 
     #[test]
