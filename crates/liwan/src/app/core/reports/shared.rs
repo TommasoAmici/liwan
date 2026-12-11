@@ -180,6 +180,11 @@ pub(super) fn build_filter_clause(filters: &[DimensionFilter]) -> Result<(String
 					"map_contains(properties, ?) is {}true",
 					if filter.inversed.unwrap_or(false) { "" } else { "not " }
 				),
+				Dimension::Property if filter.inversed.unwrap_or(false) => {
+					// A missing key or NULL properties map yields NULL from map_extract_value.
+					// `not (null ilike ?)` is NULL and would drop the event; treat it as a match.
+					format!("coalesce(map_extract_value(properties, ?) {filter_value}, true)")
+				}
 				Dimension::Property => format!("map_extract_value(properties, ?) {filter_value}"),
 			})
 		})
@@ -276,6 +281,34 @@ mod tests {
                 .unwrap();
             assert_eq!(values, expected);
         }
+    }
+
+    #[test]
+    fn inversed_property_value_filter_includes_events_without_property() {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        let filters = [DimensionFilter {
+            dimension: Dimension::Property,
+            key: Some("plan".into()),
+            filter_type: FilterType::Equal,
+            inversed: Some(true),
+            strict: None,
+            value: Some("pro".into()),
+        }];
+        let (clause, params) = build_filter_clause(&filters).unwrap();
+        let query = format!(
+            "select id from (values
+                (0, map(['plan'], ['pro'])),
+                (1, null::map(varchar, varchar))
+             ) events(id, properties) where true {clause} order by id"
+        );
+        let values = conn
+            .prepare(&query)
+            .unwrap()
+            .query_map(duckdb::params_from_iter(params), |row| row.get::<_, i32>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(values, vec![1]);
     }
 
     #[test]
