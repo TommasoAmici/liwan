@@ -376,6 +376,26 @@ pub(crate) use http_bail;
 pub struct ClientIp(pub Option<IpAddr>);
 impl OperationInput for ClientIp {}
 
+fn is_public_client_ip(ip: &IpAddr) -> bool {
+    // A mapped peer such as ::ffff:127.0.0.1 is the same client as its V4 form.
+    // Canonicalize it first so the V4 loopback/private checks apply; genuine
+    // IPv6 addresses have no V4 form and keep the V6 checks below.
+    let ip = match ip {
+        IpAddr::V6(ip) => match ip.to_ipv4() {
+            Some(ip) => IpAddr::V4(ip),
+            None => IpAddr::V6(*ip),
+        },
+        IpAddr::V4(ip) => IpAddr::V4(*ip),
+    };
+    !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && match ip {
+            IpAddr::V4(ip) => !ip.is_private() && !ip.is_link_local() && !ip.is_broadcast(),
+            IpAddr::V6(ip) => !ip.is_unique_local() && !ip.is_unicast_link_local(),
+        }
+}
+
 impl FromRequestParts<RouterState> for ClientIp {
     type Rejection = Infallible;
 
@@ -385,27 +405,18 @@ impl FromRequestParts<RouterState> for ClientIp {
     ) -> Result<Self, Self::Rejection> {
         let peer_ip =
             ConnectInfo::<SocketAddr>::from_request_parts(parts, state).await.ok().map(|ConnectInfo(addr)| addr.ip());
-        let is_public = |ip: &IpAddr| {
-            !ip.is_loopback()
-                && !ip.is_unspecified()
-                && !ip.is_multicast()
-                && match ip {
-                    IpAddr::V4(ip) => !ip.is_private() && !ip.is_link_local() && !ip.is_broadcast(),
-                    IpAddr::V6(ip) => !ip.is_unique_local() && !ip.is_unicast_link_local(),
-                }
-        };
 
         if should_trust_proxy_headers(peer_ip, &state.config.trusted_proxies) {
             for header in state.config.trusted_headers.iter() {
-                if let Some(ip) =
-                    parse_client_ip(&parts.headers, header, peer_ip, &state.config.trusted_proxies).filter(is_public)
+                if let Some(ip) = parse_client_ip(&parts.headers, header, peer_ip, &state.config.trusted_proxies)
+                    .filter(is_public_client_ip)
                 {
                     return Ok(ClientIp(Some(ip)));
                 }
             }
         }
 
-        Ok(ClientIp(peer_ip.filter(is_public)))
+        Ok(ClientIp(peer_ip.filter(is_public_client_ip)))
     }
 }
 
@@ -502,6 +513,15 @@ mod tests {
     use super::*;
     use crate::utils::ip_headers::{ClientIpHeaderSource, TrustedProxy};
     use tower::ServiceExt;
+
+    #[test]
+    fn mapped_ipv4_loopback_is_not_a_public_client_ip() {
+        let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        assert_ne!(mapped, IpAddr::V4("127.0.0.1".parse().unwrap()), "sanity: distinct representations");
+        assert!(!is_public_client_ip(&mapped), "mapped IPv4 loopback must not be recorded as a client IP");
+        assert!(!is_public_client_ip(&"::ffff:10.0.0.1".parse().unwrap()), "mapped private V4 must stay private");
+        assert!(is_public_client_ip(&"2001:db8::1".parse().unwrap()), "genuine IPv6 must stay public");
+    }
 
     #[test]
     fn caches_generated_assets_and_revalidates_mutable_files() {
