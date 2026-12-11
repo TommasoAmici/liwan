@@ -40,7 +40,7 @@ merged) into this one.
 | 22 | Funnel `Page` matching treats `%` and `_` as SQL wildcards | `core/reports/funnels.rs` | fixed in `f0ebdf5` (rebased; worktree reused) |
 | 23 | Inversed value filters drop rows whose column is NULL | `core/reports/shared.rs` | fixed in `849c83c` (rebased; worktree reused) |
 | 24 | Inversed property filters drop events missing the property key | `core/reports/shared.rs` | fixed in `44d29f5` (rebased; worktree reused) |
-| 25 | `strict: true` filters still apply LIKE wildcards | `core/reports/shared.rs` | open |
+| 25 | `strict: true` filters still apply LIKE wildcards | `core/reports/shared.rs` | fixed in `ca4c92c` (rebased; worktree reused) |
 | 26 | Empty graph buckets report 0% bounce instead of the no-data default | `core/reports/graph.rs` | open |
 | 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | open |
 
