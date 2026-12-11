@@ -32,7 +32,7 @@ merged) into this one.
 
 | # | Bug | File | Status |
 |---|---|---|---|
-| 17 | Refresh-token rotation allows the client id to be omitted, bypassing client binding | `core/oauth.rs`, `web/mcp/oauth.rs` | open |
+| 17 | Refresh-token rotation allows the client id to be omitted, bypassing client binding | `core/oauth.rs`, `web/mcp/oauth.rs` | fixed in `54a762f` (rebased) |
 | 18 | An expired or invalid refresh token is treated as replay theft and revokes the live token family | `web/mcp/oauth.rs`, `core/oauth.rs` | fixed in `bd1863a` (rebased) |
 | 19 | `oauth.cleanup` deletes rotated tokens, destroying replay evidence before expiry | `core/oauth.rs` | open |
 | 20 | A deleted team in an unrelated external-auth group mapping blocks all new accounts | `core/external_auth/mod.rs` | open |
@@ -69,4 +69,15 @@ merged) into this one.
 | 41 | Valid `Forwarded`/XFF values with ports are discarded | `utils/ip_headers.rs` | open |
 | 42 | One unparsable XFF hop erases the whole trusted chain | `utils/ip_headers.rs` | open |
 | 43 | IPv4-mapped loopback peer recorded as a public client IP | `web/webext.rs` | open |
-| 44 | Client registration accepts explicitly empty grant/response types | `web/mcp/oauth.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
+| 44 | Client registration accepts explicitly empty grant/response types | `web/mcp/oauth.rs` | open |
+
+## Confirmed by the reports hunter (second pass) — reaches 50
+
+| # | Bug | File | Status |
+|---|---|---|---|
+| 45 | `prune_entity` dry-run counts differ from applied counts | `core/events.rs` | open |
+| 46 | Exits older than 30 minutes are dropped instead of capped | `core/events.rs` | open |
+| 47 | A tracked pageview reintroduces session intervals on untracked events | `core/events.rs` | open |
+| 48 | Retention deletion leaves stale `time_from_last_event` on survivors | `core/events.rs` | open |
+| 49 | Fixed 30-minute lookback wipes a valid 25-minute interval | `core/events.rs` | open |
+| 50 | Bulk entity scan wipes valid intervals for unchanged visitors | `core/events.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
