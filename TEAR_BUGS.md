@@ -55,4 +55,18 @@ merged) into this one.
 | 32 | Revoking sessions of a missing user returns 200 instead of 404 | `web/routes/admin.rs` | open |
 | 33 | Deleting a missing team returns 200 instead of 404 | `web/routes/admin.rs` | open |
 | 34 | `POST /entity` response drops the memberships just created | `web/routes/admin.rs` | open |
-| 35 | Password reset for a missing user returns 400 instead of 404 | `web/routes/admin.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
+| 35 | Password reset for a missing user returns 400 instead of 404 | `web/routes/admin.rs` | open |
+
+## Confirmed by the auth hunter (second pass)
+
+| # | Bug | File | Status |
+|---|---|---|---|
+| 36 | OIDC discovery accepts IPv6 link-local JWKS endpoints (SSRF) | `core/external_auth/provider.rs` | open |
+| 37 | OIDC discovery accepts IPv4-mapped loopback endpoints | `core/external_auth/provider.rs` | open |
+| 38 | OIDC discovery accepts `localhost` by name for a public issuer | `core/external_auth/provider.rs` | open |
+| 39 | IPv4-mapped IPv6 visitor is split into a second visitor group | `utils/hash.rs` | open |
+| 40 | CIDR masking ignores `ipv4_prefix` for mapped IPv6 peers | `utils/hash.rs` | open |
+| 41 | Valid `Forwarded`/XFF values with ports are discarded | `utils/ip_headers.rs` | open |
+| 42 | One unparsable XFF hop erases the whole trusted chain | `utils/ip_headers.rs` | open |
+| 43 | IPv4-mapped loopback peer recorded as a public client IP | `web/webext.rs` | open |
+| 44 | Client registration accepts explicitly empty grant/response types | `web/mcp/oauth.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
