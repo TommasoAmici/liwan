@@ -15,6 +15,7 @@ use crate::{
     PASSWORD_MIN_LENGTH,
     app::models::UserRole,
     config::Config,
+    utils::validate::is_valid_username,
     web::{
         MaybeSessionId, RouterState,
         session::{Auth, MaybeAuth, PROFILE_COOKIE_NAME, clear_session, issue_session, profile_cookie},
@@ -186,6 +187,12 @@ async fn revoke_session(
 }
 
 async fn setup(app: State<RouterState>, Json(params): Json<SetupRequest>) -> ApiResult<impl IntoApiResponse> {
+    if !is_valid_username(&params.username) {
+        http_bail!(
+            StatusCode::BAD_REQUEST,
+            "username must be 2-64 characters and contain only letters, digits, '-' or '_'"
+        );
+    }
     if params.password.len() < PASSWORD_MIN_LENGTH {
         http_bail!(StatusCode::BAD_REQUEST, "password must be at least 8 characters long");
     }

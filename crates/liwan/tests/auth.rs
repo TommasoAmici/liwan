@@ -106,6 +106,25 @@ async fn test_setup() -> Result<()> {
 }
 
 #[tokio::test]
+async fn setup_rejects_invalid_username_with_bad_request() -> Result<()> {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+
+    let token = app.onboarding.token().expect("onboarding should exist");
+
+    // An invalid username is a client error, not a server failure. The handler
+    // must validate input before creating the user instead of letting the
+    // user-store error surface as a 500.
+    let setup = json!({ "token": token, "username": "a", "password": "adminadminadmin" });
+    client.post("/api/dashboard/auth/setup", setup).await.assert_status(StatusCode::BAD_REQUEST);
+
+    // The onboarding token is untouched, so a valid setup still works.
+    assert_eq!(app.onboarding.token(), Some(token));
+    Ok(())
+}
+
+#[tokio::test]
 async fn expired_session() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();
