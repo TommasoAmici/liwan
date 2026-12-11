@@ -68,7 +68,7 @@ merged) into this one.
 | 40 | CIDR masking ignores `ipv4_prefix` for mapped IPv6 peers | `utils/hash.rs` | open |
 | 41 | Valid `Forwarded`/XFF values with ports are discarded | `utils/ip_headers.rs` | fixed in `43fba7a` (rebased; worktree reused) |
 | 42 | One unparsable XFF hop erases the whole trusted chain | `utils/ip_headers.rs` | fixed in `12313b0` (rebased; worktree reused) |
-| 43 | IPv4-mapped loopback peer recorded as a public client IP | `web/webext.rs` | open |
+| 43 | IPv4-mapped loopback peer recorded as a public client IP | `web/webext.rs` | fixed in `4dd28be` (rebased; worktree reused) |
 | 44 | Client registration accepts explicitly empty grant/response types | `web/mcp/oauth.rs` | fixed in `54e0dbb` (rebased; worktree reused) |
 
 ## Confirmed by the reports hunter (second pass) — reaches 50
