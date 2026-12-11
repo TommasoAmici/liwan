@@ -9,6 +9,21 @@ use crate::utils::duckdb::{ParamVec, repeat_vars};
 use super::shared::{build_filter_clause, range_events_sql, report_columns};
 use super::{DateRange, DimensionFilter};
 
+/// Escape SQL LIKE metacharacters so a step path is matched as a literal string.
+fn escape_like(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+    for ch in path.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
 /// Cumulative visitor groups that reached each step of a funnel.
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -45,11 +60,11 @@ pub fn funnel_report(
         let step_idx = index + 1;
         let branch = match step {
             FunnelStep::Page { path, match_type } => {
-                params.push(path.clone());
+                params.push(escape_like(path));
                 let comparison = match match_type {
-                    FunnelMatch::Equal => "path ilike ?",
-                    FunnelMatch::Contains => "path ilike '%' || ? || '%'",
-                    FunnelMatch::StartsWith => "path ilike ? || '%'",
+                    FunnelMatch::Equal => "path ilike ? escape '\\'",
+                    FunnelMatch::Contains => "path ilike '%' || ? || '%' escape '\\'",
+                    FunnelMatch::StartsWith => "path ilike ? || '%' escape '\\'",
                 };
                 format!(
                     "select range_idx, visitor_group_id, created_at, {step_idx} as step_idx
@@ -367,6 +382,47 @@ mod tests {
             let steps = [step_page(path, match_type), after.clone()];
             assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![expected, expected]]);
         }
+    }
+
+    #[test]
+    fn like_metacharacters_in_a_step_path_are_literal() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let conn = app.events_conn().unwrap();
+        let base = base();
+        // None of these paths contain the metacharacters used by the steps below.
+        page(&conn, "one", "/pricingX", base);
+        page(&conn, "two", "/abc", base);
+        page(&conn, "three", "/50sale", base);
+
+        let steps = [step_page("/pricing_", FunnelMatch::Equal)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![0]]);
+        let steps = [step_page("/pricing_", FunnelMatch::StartsWith)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![0]]);
+        let steps = [step_page("a_c", FunnelMatch::Contains)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![0]]);
+        let steps = [step_page("%", FunnelMatch::Contains)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![0]]);
+    }
+
+    #[test]
+    fn literal_metacharacters_in_a_step_path_still_match() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let conn = app.events_conn().unwrap();
+        let base = base();
+        page(&conn, "one", "/pricing_", base);
+        page(&conn, "two", "/PRICING_", base);
+        page(&conn, "three", "/a_c", base);
+        page(&conn, "four", "/50%off", base);
+        page(&conn, "five", r"/a\b", base);
+
+        let steps = [step_page("/pricing_", FunnelMatch::Equal)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![2]]);
+        let steps = [step_page("a_c", FunnelMatch::Contains)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![1]]);
+        let steps = [step_page("/50%", FunnelMatch::StartsWith)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![1]]);
+        let steps = [step_page(r"/a\b", FunnelMatch::Equal)];
+        assert_eq!(counts(&conn, &steps, &[range(base)], &[]), vec![vec![1]]);
     }
 
     #[test]
