@@ -22,7 +22,7 @@ pub fn verify_password(password: &str, hash: &str) -> Result<()> {
 
 pub fn visitor_group_id(ip: &IpAddr, user_agent: &str, daily_salt: &str, entity_id: &str) -> String {
     let mut buffer = [0u8; 64];
-    let ip = format_ip(*ip, &mut buffer);
+    let ip = format_ip(canonicalize_ip(*ip), &mut buffer);
     hash_visitor_group(&[ip, user_agent.as_bytes(), daily_salt.as_bytes(), entity_id.as_bytes()])
 }
 
@@ -33,13 +33,28 @@ pub fn visitor_group_id_cidr(
     daily_salt: &str,
     entity_id: &str,
 ) -> String {
+    let ip = canonicalize_ip(*ip);
     let masked_ip = match ip {
-        IpAddr::V4(ip) => IpAddr::V4(mask_ipv4(*ip, ipv4_prefix)),
-        IpAddr::V6(ip) => IpAddr::V6(mask_ipv6(*ip, ipv6_prefix)),
+        IpAddr::V4(ip) => IpAddr::V4(mask_ipv4(ip, ipv4_prefix)),
+        IpAddr::V6(ip) => IpAddr::V6(mask_ipv6(ip, ipv6_prefix)),
     };
     let mut buffer = [0u8; 64];
     let ip = format_ip(masked_ip, &mut buffer);
     hash_visitor_group(&[ip, daily_salt.as_bytes(), entity_id.as_bytes()])
+}
+
+/// IPv4-mapped IPv6 addresses (e.g. `::ffff:10.0.0.1`) denote the same client
+/// as their IPv4 form. Canonicalize them before hashing so one visitor is not
+/// split in two behind dual-stack proxies, and so the CIDR path masks with the
+/// IPv4 prefix instead of the IPv6 one.
+fn canonicalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4() {
+            Some(v4) => IpAddr::V4(v4),
+            None => ip,
+        },
+        IpAddr::V4(_) => ip,
+    }
 }
 
 /// Format an IP the way `Display` does, without the heap allocation. The hash
@@ -127,5 +142,39 @@ mod tests {
         let ip: IpAddr = "203.0.113.10".parse().unwrap();
         let expected = hash_visitor_group(&[b"203.0.113.0", b"daily-salt", b"entity"]);
         assert_eq!(visitor_group_id_cidr(&ip, 24, 56, "daily-salt", "entity"), expected);
+    }
+
+    #[test]
+    fn mapped_ipv4_visitor_hashes_like_plain_ipv4() {
+        let plain: IpAddr = "10.0.0.1".parse().unwrap();
+        let mapped: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
+        assert_ne!(plain, mapped, "sanity: these are distinct representations");
+
+        assert_eq!(
+            visitor_group_id(&plain, "user-agent", "daily-salt", "entity"),
+            visitor_group_id(&mapped, "user-agent", "daily-salt", "entity"),
+            "an IPv4-mapped IPv6 client must not split into a second visitor"
+        );
+    }
+
+    #[test]
+    fn mapped_ipv4_visitors_use_ipv4_prefix_in_cidr_hash() {
+        let first: IpAddr = "::ffff:203.0.113.10".parse().unwrap();
+        let other_subnet: IpAddr = "::ffff:203.0.114.10".parse().unwrap();
+        let same_subnet: IpAddr = "::ffff:203.0.113.99".parse().unwrap();
+
+        let first_id = visitor_group_id_cidr(&first, 24, 56, "daily-salt", "entity");
+        let other_id = visitor_group_id_cidr(&other_subnet, 24, 56, "daily-salt", "entity");
+        let same_id = visitor_group_id_cidr(&same_subnet, 24, 56, "daily-salt", "entity");
+
+        assert_ne!(first_id, other_id, "two mapped V4 addresses in different /24s must not share a bucket");
+        assert_eq!(first_id, same_id, "mapped V4 addresses in the same /24 must share a bucket");
+
+        let plain: IpAddr = "203.0.113.10".parse().unwrap();
+        assert_eq!(
+            visitor_group_id_cidr(&plain, 24, 56, "daily-salt", "entity"),
+            first_id,
+            "the mapped and plain forms must hash identically through the CIDR path too"
+        );
     }
 }
