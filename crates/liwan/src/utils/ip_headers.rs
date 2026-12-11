@@ -156,21 +156,25 @@ pub fn parse_client_ip(
 ) -> Option<IpAddr> {
     let header = source.as_header_name();
     let value = headers.get(header)?.to_str().ok()?.trim();
-    let chain = match header {
-        "x-forwarded-for" => value.split(',').map(parse_ip_value).collect::<Option<Vec<_>>>(),
+    let chain: Vec<Option<IpAddr>> = match header {
+        "x-forwarded-for" => value.split(',').map(parse_ip_value).collect(),
         "forwarded" => value
             .split(',')
             .map(|entry| entry.split(';').find_map(|part| part.trim().strip_prefix("for=")).and_then(parse_ip_value))
-            .collect::<Option<Vec<_>>>(),
+            .collect(),
         _ => return parse_header_ip(headers, source),
     };
 
     let mut current = peer_ip?;
     let mut advanced = false;
-    for forwarded_ip in chain?.into_iter().rev() {
+    for forwarded_ip in chain.into_iter().rev() {
         if !trusted_proxies.iter().any(|proxy| proxy.contains(current)) {
             break;
         }
+        // A single unparsable hop must not hide valid hops further along the chain.
+        let Some(forwarded_ip) = forwarded_ip else {
+            continue;
+        };
         current = forwarded_ip;
         advanced = true;
     }
@@ -245,6 +249,19 @@ mod tests {
             Some("203.0.113.10".parse().unwrap())
         );
         assert_eq!(parse_client_ip(request.headers(), &source, peer, &peer_only), Some("10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn client_ip_ignores_unparsable_forwarded_hops() {
+        // A proxy can append a non-address token (`unknown`, an obfuscated value).
+        // Valid hops around it must still be walked from the peer inward.
+        let request =
+            http::Request::builder().header("x-forwarded-for", "203.0.113.10, unknown, 10.0.0.1").body(()).unwrap();
+        let source = ClientIpHeaderSource::Header("x-forwarded-for".to_string());
+        let peer = Some("10.0.0.2".parse().unwrap());
+        let trusted = [TrustedProxy::Ip("10.0.0.1".parse().unwrap()), TrustedProxy::Ip("10.0.0.2".parse().unwrap())];
+
+        assert_eq!(parse_client_ip(request.headers(), &source, peer, &trusted), Some("203.0.113.10".parse().unwrap()));
     }
 
     #[test]
