@@ -41,7 +41,7 @@ merged) into this one.
 | 23 | Inversed value filters drop rows whose column is NULL | `core/reports/shared.rs` | fixed in `849c83c` (rebased; worktree reused) |
 | 24 | Inversed property filters drop events missing the property key | `core/reports/shared.rs` | fixed in `44d29f5` (rebased; worktree reused) |
 | 25 | `strict: true` filters still apply LIKE wildcards | `core/reports/shared.rs` | fixed in `ca4c92c` (rebased; worktree reused) |
-| 26 | Empty graph buckets report 0% bounce instead of the no-data default | `core/reports/graph.rs` | open |
+| 26 | Empty graph buckets report 0% bounce instead of the no-data default | `core/reports/graph.rs` | fixed in `da37a74` (rebased; worktree reused) |
 | 27 | Empty entity list and entity-with-no-events disagree on session metric defaults | `core/reports/stats.rs` | open |
 
 ## Confirmed by the web/admin hunter (second pass)
@@ -79,5 +79,5 @@ merged) into this one.
 | 46 | Exits older than 30 minutes are dropped instead of capped | `core/events.rs` | fixed in `2e929e9` (rebased; worktree reused) |
 | 47 | A tracked pageview reintroduces session intervals on untracked events | `core/events.rs` | fixed in `69efc8d` (rebased; new `events/V9__track_sessions.sql`, catalog-only ADD COLUMN ~26 ms on 5M rows) |
 | 48 | Retention deletion leaves stale `time_from_last_event` on survivors | `core/events.rs` | fixed in `7b34e93` (rebased; worktree reused) |
-| 49 | Fixed 30-minute lookback wipes a valid 25-minute interval | `core/events.rs` | open |
+| 49 | Fixed 30-minute lookback wipes a valid 25-minute interval | `core/events.rs` | fixed in `5dc58da` (rebased; worktree reused) |
 | 50 | Bulk entity scan wipes valid intervals for unchanged visitors | `core/events.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
