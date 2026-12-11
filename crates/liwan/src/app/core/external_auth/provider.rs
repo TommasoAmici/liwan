@@ -286,10 +286,12 @@ fn is_private_ip(address: IpAddr) -> bool {
                 || address.is_unspecified()
         }
         IpAddr::V6(address) => {
+            let mapped_private = address.to_ipv4().is_some_and(|address| is_private_ip(IpAddr::V4(address)));
             address.is_loopback()
                 || address.is_unicast_link_local()
                 || address.is_unspecified()
                 || address.is_unique_local()
+                || mapped_private
         }
     }
 }
@@ -385,6 +387,16 @@ mod tests {
             let url = url::Url::parse(endpoint).unwrap();
             assert!(validate_server_endpoint(&url, &issuer).is_err(), "accepted private endpoint {endpoint}");
         }
+    }
+
+    #[test]
+    fn rejects_mapped_ipv4_loopback_endpoints() {
+        let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        assert!(is_private_ip(mapped), "mapped IPv4 loopback must be treated as private");
+
+        let issuer = IssuerUrl::new("https://issuer.example".to_string()).unwrap();
+        let url = url::Url::parse("https://[::ffff:127.0.0.1]/jwks").unwrap();
+        assert!(validate_server_endpoint(&url, &issuer).is_err(), "accepted mapped loopback endpoint");
     }
 
     #[test]
