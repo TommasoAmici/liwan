@@ -33,7 +33,7 @@ merged) into this one.
 | # | Bug | File | Status |
 |---|---|---|---|
 | 17 | Refresh-token rotation allows the client id to be omitted, bypassing client binding | `core/oauth.rs`, `web/mcp/oauth.rs` | open |
-| 18 | An expired or invalid refresh token is treated as replay theft and revokes the live token family | `web/mcp/oauth.rs`, `core/oauth.rs` | open |
+| 18 | An expired or invalid refresh token is treated as replay theft and revokes the live token family | `web/mcp/oauth.rs`, `core/oauth.rs` | fixed in `bd1863a` (rebased) |
 | 19 | `oauth.cleanup` deletes rotated tokens, destroying replay evidence before expiry | `core/oauth.rs` | open |
 | 20 | A deleted team in an unrelated external-auth group mapping blocks all new accounts | `core/external_auth/mod.rs` | open |
 | 21 | The 256-flow cap evicts a live unexpired login flow | `core/external_auth/mod.rs` | open |
