@@ -35,7 +35,7 @@ merged) into this one.
 | 17 | Refresh-token rotation allows the client id to be omitted, bypassing client binding | `core/oauth.rs`, `web/mcp/oauth.rs` | fixed in `54a762f` (rebased) |
 | 18 | An expired or invalid refresh token is treated as replay theft and revokes the live token family | `web/mcp/oauth.rs`, `core/oauth.rs` | fixed in `bd1863a` (rebased) |
 | 19 | `oauth.cleanup` deletes rotated tokens, destroying replay evidence before expiry | `core/oauth.rs` | fixed in `c3461d8` (rebased; merged with client-id and replay fixes) |
-| 20 | A deleted team in an unrelated external-auth group mapping blocks all new accounts | `core/external_auth/mod.rs` | open |
+| 20 | A deleted team in an unrelated external-auth group mapping blocks all new accounts | `core/external_auth/mod.rs` | fixed in `a194a65` (rebased; worktree reused) |
 | 21 | The 256-flow cap evicts a live unexpired login flow | `core/external_auth/mod.rs` | open |
 | 22 | Funnel `Page` matching treats `%` and `_` as SQL wildcards | `core/reports/funnels.rs` | open |
 | 23 | Inversed value filters drop rows whose column is NULL | `core/reports/shared.rs` | open |
