@@ -863,6 +863,48 @@ mod tests {
     }
 
     #[test]
+    fn bulk_scan_preserves_intervals_outside_the_recompute_window() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let first: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let second = first + SignedDuration::from_mins(25);
+        let batch_time = second + SignedDuration::from_mins(11);
+
+        // Visitor v has a valid 25-minute session interval at t=25 minutes.
+        app.events.append(vec![event(first), event(second)].into_iter()).unwrap();
+
+        // A bulk batch of more than MAX_VISITOR_SCOPE distinct visitors forces
+        // the entity-scoped scan, which recomputes every pageview in the entity.
+        // v's pageview at t=25 minutes is a boundary row whose predecessor at
+        // t=0 falls outside the lookback measured from the batch at t=36 minutes.
+        let mut batch: Vec<Event> = (0..MAX_VISITOR_SCOPE)
+            .map(|visitor| Event {
+                visitor_group_id: format!("bulk-{visitor}"),
+                ..event(batch_time)
+            })
+            .collect();
+        batch.push(event(batch_time));
+        assert!(batch.len() > MAX_VISITOR_SCOPE);
+        app.events.append(batch.into_iter()).unwrap();
+
+        let conn = app.events_conn().unwrap();
+        let rows = conn
+            .prepare(
+                "select epoch(time_from_last_event)::bigint, epoch(time_to_next_event)::bigint
+                 from events where visitor_group_id = 'visitor-1' order by created_at",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)))
+            .unwrap()
+            .collect::<DuckResult<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![(None, Some(1500)), (Some(1500), Some(660)), (Some(660), None)],
+            "the bulk scan must not drop v's 25-minute interval when its predecessor is outside the window"
+        );
+    }
+
+    #[test]
     fn several_exits_are_committed_together() {
         let app = Liwan::new_memory(Config::default()).unwrap();
         let created_at = Timestamp::now() - SignedDuration::from_mins(2);
