@@ -126,20 +126,25 @@ impl<'de> Deserialize<'de> for TrustedProxy {
     }
 }
 
+/// Parses a proxy header value into a client IP, tolerating optional quotes and a port.
+fn parse_ip_value(value: &str) -> Option<IpAddr> {
+    let value = value.trim().trim_matches('"').trim();
+    value.parse::<SocketAddr>().ok().map(|address| address.ip()).or_else(|| value.parse::<IpAddr>().ok())
+}
+
 pub fn parse_header_ip(headers: &http::HeaderMap, source: &ClientIpHeaderSource) -> Option<IpAddr> {
     let header = source.as_header_name();
     let value = headers.get(header)?.to_str().ok()?.trim();
     match header {
-        "cloudfront-viewer-address" => value.parse::<SocketAddr>().ok().map(|address| address.ip()),
-        "x-forwarded-for" => value.split(',').next_back()?.trim().parse().ok(),
+        "cloudfront-viewer-address" => parse_ip_value(value),
+        "x-forwarded-for" => value.split(',').next_back().and_then(parse_ip_value),
         "forwarded" => value
             .split(',')
             .next_back()?
             .split(';')
             .find_map(|p| p.trim().strip_prefix("for="))
-            .map(|p| p.trim_matches('"'))
-            .and_then(|p| p.parse().ok()),
-        _ => value.parse().ok(),
+            .and_then(parse_ip_value),
+        _ => parse_ip_value(value),
     }
 }
 
@@ -152,16 +157,10 @@ pub fn parse_client_ip(
     let header = source.as_header_name();
     let value = headers.get(header)?.to_str().ok()?.trim();
     let chain = match header {
-        "x-forwarded-for" => value.split(',').map(|part| part.trim().parse().ok()).collect::<Option<Vec<_>>>(),
+        "x-forwarded-for" => value.split(',').map(parse_ip_value).collect::<Option<Vec<_>>>(),
         "forwarded" => value
             .split(',')
-            .map(|entry| {
-                entry
-                    .split(';')
-                    .find_map(|part| part.trim().strip_prefix("for="))
-                    .map(|part| part.trim_matches('"'))
-                    .and_then(|part| part.parse().ok())
-            })
+            .map(|entry| entry.split(';').find_map(|part| part.trim().strip_prefix("for=")).and_then(parse_ip_value))
             .collect::<Option<Vec<_>>>(),
         _ => return parse_header_ip(headers, source),
     };
@@ -246,5 +245,52 @@ mod tests {
             Some("203.0.113.10".parse().unwrap())
         );
         assert_eq!(parse_client_ip(request.headers(), &source, peer, &peer_only), Some("10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn parse_header_ip_accepts_optional_ports_and_quotes() {
+        // RFC 7239 allows a quoted, port-qualified address in `for=`.
+        let forwarded =
+            http::Request::builder().header("Forwarded", "for=\"[2001:db8::1]:443\";proto=https").body(()).unwrap();
+        assert_eq!(
+            parse_header_ip(forwarded.headers(), &ClientIpHeaderSource::Header("forwarded".to_string())),
+            Some("2001:db8::1".parse().unwrap())
+        );
+
+        // XFF entries may carry a port; the bare address must still be returned.
+        let xff = http::Request::builder().header("x-forwarded-for", "203.0.113.10:1234").body(()).unwrap();
+        assert_eq!(
+            parse_header_ip(xff.headers(), &ClientIpHeaderSource::Header("x-forwarded-for".to_string())),
+            Some("203.0.113.10".parse().unwrap())
+        );
+
+        // Plain, unquoted addresses keep working for both headers.
+        let plain = http::Request::builder()
+            .header("x-forwarded-for", "198.51.100.7, 203.0.113.10")
+            .header("Forwarded", "for=2001:db8::2")
+            .body(())
+            .unwrap();
+        assert_eq!(
+            parse_header_ip(plain.headers(), &ClientIpHeaderSource::Header("x-forwarded-for".to_string())),
+            Some("203.0.113.10".parse().unwrap())
+        );
+        assert_eq!(
+            parse_header_ip(plain.headers(), &ClientIpHeaderSource::Header("forwarded".to_string())),
+            Some("2001:db8::2".parse().unwrap())
+        );
+
+        // The same parsing rule applies when walking a trusted forwarded chain.
+        let chain = http::Request::builder().header("x-forwarded-for", "203.0.113.10:1234").body(()).unwrap();
+        let peer = Some("10.0.0.2".parse().unwrap());
+        let trusted = [TrustedProxy::Ip("10.0.0.2".parse().unwrap())];
+        assert_eq!(
+            parse_client_ip(
+                chain.headers(),
+                &ClientIpHeaderSource::Header("x-forwarded-for".to_string()),
+                peer,
+                &trusted
+            ),
+            Some("203.0.113.10".parse().unwrap())
+        );
     }
 }
