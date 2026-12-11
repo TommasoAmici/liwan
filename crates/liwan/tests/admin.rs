@@ -291,6 +291,25 @@ async fn create_user_rejects_invalid_username() -> Result<()> {
 }
 
 #[tokio::test]
+async fn revoking_sessions_requires_an_existing_user() -> Result<()> {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    let cookies = common::login(&client, "admin", "testtest").await;
+    let headers = vec![("cookie".to_string(), common::cookie_header(&cookies))];
+
+    client
+        .delete_with_headers("/api/dashboard/user/ghost/sessions", headers.clone())
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    // An existing user with no sessions is still a success.
+    client.delete_with_headers("/api/dashboard/user/admin/sessions", headers).await.assert_status_success();
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn relationship_updates_are_atomic() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();

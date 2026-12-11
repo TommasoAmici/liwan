@@ -478,11 +478,19 @@ async fn revoke_user_sessions(
     Path(username): Path<String>,
     Admin(_): Admin,
 ) -> ApiResult<impl IntoApiResponse> {
-    let sessions = app.sessions.clone();
-    tokio::task::spawn_blocking(move || sessions.revoke_user(&username))
-        .await
-        .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
-        .http_err("Failed to revoke sessions", StatusCode::INTERNAL_SERVER_ERROR)?;
+    let app = app.app.clone();
+    let (exists, revoked) = tokio::task::spawn_blocking(move || {
+        if app.users.get(&username).is_err() {
+            return (false, Ok(()));
+        }
+        (true, app.sessions.revoke_user(&username))
+    })
+    .await
+    .http_status(StatusCode::INTERNAL_SERVER_ERROR)?;
+    revoked.http_err("Failed to revoke sessions", StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !exists {
+        http_bail!(StatusCode::NOT_FOUND, "User not found");
+    }
     Ok(empty_response())
 }
 
