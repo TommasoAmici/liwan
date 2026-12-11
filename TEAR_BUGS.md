@@ -75,7 +75,7 @@ merged) into this one.
 
 | # | Bug | File | Status |
 |---|---|---|---|
-| 45 | `prune_entity` dry-run counts differ from applied counts | `core/events.rs` | open |
+| 45 | `prune_entity` dry-run counts differ from applied counts | `core/events.rs` | fixed in `a6dad59` (rebased; worktree reused) |
 | 46 | Exits older than 30 minutes are dropped instead of capped | `core/events.rs` | open |
 | 47 | A tracked pageview reintroduces session intervals on untracked events | `core/events.rs` | open |
 | 48 | Retention deletion leaves stale `time_from_last_event` on survivors | `core/events.rs` | open |
