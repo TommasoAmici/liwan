@@ -67,7 +67,7 @@ merged) into this one.
 | 39 | IPv4-mapped IPv6 visitor is split into a second visitor group | `utils/hash.rs` | fixed in `bfb57cf` (rebased; worktree reused) |
 | 40 | CIDR masking ignores `ipv4_prefix` for mapped IPv6 peers | `utils/hash.rs` | open |
 | 41 | Valid `Forwarded`/XFF values with ports are discarded | `utils/ip_headers.rs` | fixed in `43fba7a` (rebased; worktree reused) |
-| 42 | One unparsable XFF hop erases the whole trusted chain | `utils/ip_headers.rs` | open |
+| 42 | One unparsable XFF hop erases the whole trusted chain | `utils/ip_headers.rs` | fixed in `12313b0` (rebased; worktree reused) |
 | 43 | IPv4-mapped loopback peer recorded as a public client IP | `web/webext.rs` | open |
 | 44 | Client registration accepts explicitly empty grant/response types | `web/mcp/oauth.rs` | open |
 
