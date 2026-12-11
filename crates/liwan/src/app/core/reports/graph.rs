@@ -7,8 +7,19 @@ use jiff::{RoundMode, SignedDuration, ToSpan, Unit, ZonedDateTimeRound, tz::Time
 use super::shared::{build_filter_clause, metric_aggregate_sql, range_events_sql, report_columns};
 use super::{DateRange, DimensionFilter, GraphInterval, Metric, ReportGraph, ReportGraphPoint};
 
-fn zero_report_graph(buckets: &[DateRange]) -> ReportGraph {
-    buckets.iter().map(|bucket| ReportGraphPoint { bin_start: bucket.start, value: 0.0 }).collect()
+/// Value for a bucket with no events. Summary reports default an empty bounce
+/// rate to 1.0; graphs deliberately skip the summary's sample-count thresholds,
+/// so use the same no-data default without turning empty buckets into gaps.
+fn empty_bucket_value(metric: Metric) -> f64 {
+    match metric {
+        Metric::BounceRate => 1.0,
+        _ => 0.0,
+    }
+}
+
+fn zero_report_graph(buckets: &[DateRange], metric: Metric) -> ReportGraph {
+    let value = empty_bucket_value(metric);
+    buckets.iter().map(|bucket| ReportGraphPoint { bin_start: bucket.start, value }).collect()
 }
 
 fn build_time_bins_values_sql(buckets: &[Vec<DateRange>]) -> String {
@@ -95,7 +106,7 @@ pub fn overall_report(
     }
 
     if entities.is_empty() || buckets.iter().all(Vec::is_empty) {
-        return Ok(buckets.iter().map(|buckets| zero_report_graph(buckets)).collect());
+        return Ok(buckets.iter().map(|buckets| zero_report_graph(buckets, *metric)).collect());
     }
 
     let mut params = ParamVec::new();
@@ -118,6 +129,7 @@ pub fn overall_report(
     // Apply the same filters, but not the minimum sample counts used by summary and dimension reports.
     // Suppressing sparse time buckets would create misleading gaps in the graph.
     let metric_sql = metric_aggregate_sql(*metric, "sd");
+    let empty_value = empty_bucket_value(*metric);
     let time_bins_sql = build_time_bins_values_sql(buckets);
 
     let entity_vars = repeat_vars(entities.len());
@@ -165,7 +177,7 @@ pub fn overall_report(
 		select
 			tb.range_idx,
 			tb.bin_start,
-			coalesce(eb.metric_value, 0)
+			coalesce(eb.metric_value, {empty_value:?})
 		from time_bins tb
 		left join event_bins eb on tb.range_idx = eb.range_idx and tb.bucket_idx = eb.bucket_idx
 		order by tb.range_idx, tb.bucket_idx;
@@ -408,7 +420,7 @@ mod tests {
         for (metric, expected) in [
             (Metric::Views, vec![2.0, 1.0, 0.0]),
             (Metric::UniqueVisitors, vec![1.0, 1.0, 0.0]),
-            (Metric::BounceRate, vec![0.0, 1.0, 0.0]),
+            (Metric::BounceRate, vec![0.0, 1.0, 1.0]),
             (Metric::AvgTimeOnSite, vec![90.0, 30.0, 0.0]),
         ] {
             let report = overall_report(
@@ -424,6 +436,47 @@ mod tests {
             .remove(0);
             assert_eq!(report.iter().map(|point| point.value).collect::<Vec<_>>(), expected);
         }
+    }
+
+    #[test]
+    fn overall_report_empty_bucket_uses_no_data_bounce_default() {
+        let app = Liwan::new_memory(Config::default()).expect("failed to create app");
+        app.seed_database(0).expect("failed to seed app");
+
+        let start = local_datetime("UTC", 2024, 1, 1, 0, 0);
+        app.events
+            .append(vec![test_event(start + SignedDuration::from_mins(15))].into_iter())
+            .expect("failed to append event");
+
+        let range = DateRange { start, end: start + SignedDuration::from_hours(2) };
+        let buckets = build_graph_buckets(&range, GraphInterval::Hour, Some("UTC"), 2000).unwrap();
+        assert_eq!(buckets.len(), 2);
+        let conn = app.events_conn().unwrap();
+
+        let values = |metric, entities: &[String]| {
+            overall_report(
+                &conn,
+                entities,
+                "pageview",
+                std::slice::from_ref(&range),
+                std::slice::from_ref(&buckets),
+                &[],
+                &metric,
+            )
+            .unwrap()
+            .remove(0)
+            .iter()
+            .map(|point| point.value)
+            .collect::<Vec<_>>()
+        };
+
+        let entities = ["entity-1".to_string()];
+        // The first bucket has one bouncing pageview; the second bucket has no data.
+        assert_eq!(values(Metric::BounceRate, &entities), vec![1.0, 1.0]);
+        // Count-like metrics still report zero for an empty bucket.
+        assert_eq!(values(Metric::Views, &entities), vec![1.0, 0.0]);
+        // The no-data default also applies when the project has no entities.
+        assert_eq!(values(Metric::BounceRate, &[]), vec![1.0, 1.0]);
     }
 
     #[test]
