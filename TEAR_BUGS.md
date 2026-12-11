@@ -80,4 +80,4 @@ merged) into this one.
 | 47 | A tracked pageview reintroduces session intervals on untracked events | `core/events.rs` | fixed in `69efc8d` (rebased; new `events/V9__track_sessions.sql`, catalog-only ADD COLUMN ~26 ms on 5M rows) |
 | 48 | Retention deletion leaves stale `time_from_last_event` on survivors | `core/events.rs` | fixed in `7b34e93` (rebased; worktree reused) |
 | 49 | Fixed 30-minute lookback wipes a valid 25-minute interval | `core/events.rs` | fixed in `5dc58da` (rebased; worktree reused) |
-| 50 | Bulk entity scan wipes valid intervals for unchanged visitors | `core/events.rs` | open |
+| 50 | Bulk entity scan wipes valid intervals for unchanged visitors | `core/events.rs` | covered by `5dc58da` (same root cause as #49); regression test added in `d809001` |
