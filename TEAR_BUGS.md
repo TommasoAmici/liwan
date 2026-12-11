@@ -65,7 +65,7 @@ merged) into this one.
 | 37 | OIDC discovery accepts IPv4-mapped loopback endpoints | `core/external_auth/provider.rs` | fixed in `ef8b7c4` (rebased; worktree reused) |
 | 38 | OIDC discovery accepts `localhost` by name for a public issuer | `core/external_auth/provider.rs` | fixed in `7499f79` (rebased; worktree reused) |
 | 39 | IPv4-mapped IPv6 visitor is split into a second visitor group | `utils/hash.rs` | fixed in `bfb57cf` (rebased; worktree reused) |
-| 40 | CIDR masking ignores `ipv4_prefix` for mapped IPv6 peers | `utils/hash.rs` | open |
+| 40 | CIDR masking ignores `ipv4_prefix` for mapped IPv6 peers | `utils/hash.rs` | fixed by `bfb57cf` (canonicalization in `visitor_group_id_cidr`) |
 | 41 | Valid `Forwarded`/XFF values with ports are discarded | `utils/ip_headers.rs` | fixed in `43fba7a` (rebased; worktree reused) |
 | 42 | One unparsable XFF hop erases the whole trusted chain | `utils/ip_headers.rs` | fixed in `12313b0` (rebased; worktree reused) |
 | 43 | IPv4-mapped loopback peer recorded as a public client IP | `web/webext.rs` | fixed in `4dd28be` (rebased; worktree reused) |
@@ -80,4 +80,4 @@ merged) into this one.
 | 47 | A tracked pageview reintroduces session intervals on untracked events | `core/events.rs` | fixed in `69efc8d` (rebased; new `events/V9__track_sessions.sql`, catalog-only ADD COLUMN ~26 ms on 5M rows) |
 | 48 | Retention deletion leaves stale `time_from_last_event` on survivors | `core/events.rs` | fixed in `7b34e93` (rebased; worktree reused) |
 | 49 | Fixed 30-minute lookback wipes a valid 25-minute interval | `core/events.rs` | fixed in `5dc58da` (rebased; worktree reused) |
-| 50 | Bulk entity scan wipes valid intervals for unchanged visitors | `core/events.rs` | open | `tear test tear-bugs/Cargo.toml --test key-name --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAAAAGeuN6A` | `tear test tear-bugs/Cargo.toml --test oauth-case --replay tpbt1_VFBCVAEB2oQN9tTHx08DAAADAAAAAAABAwAAAAAAAgMAAAAAIG8LuQ` |
+| 50 | Bulk entity scan wipes valid intervals for unchanged visitors | `core/events.rs` | open |
