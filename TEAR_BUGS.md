@@ -19,8 +19,8 @@ merged) into this one.
 | 6 | `entities.update_projects` rejects duplicate project ids | `core/entities.rs` | fixed in `25374ab` (rebased; conflict resolved keeping both regression tests) |
 | 7 | `projects.create` rejects duplicate ids in `initial_entities` | `core/projects.rs` | fixed in `d3eb239` (rebased) |
 | 8 | `projects.update_entities` rejects duplicate entity ids | `core/projects.rs` | fixed in `1a6ca2f` (rebased) |
-| 9 | `entities.update` reports success for a missing id | `core/entities.rs` | open |
-| 10 | `projects.update` reports success for a missing id | `core/projects.rs` | open |
+| 9 | `entities.update` reports success for a missing id | `core/entities.rs` | fixed in `0989acd` (rebased) |
+| 10 | `projects.update` reports success for a missing id | `core/projects.rs` | fixed in `17923f7` (rebased) |
 | 11 | `entities.delete` / `projects.delete` report success for missing ids | `core/entities.rs`, `core/projects.rs` | open |
 | 12 | `users.update` can demote the last admin, bypassing the delete guard | `core/users.rs` | fixed in `030e683` (rebased) |
 | 13 | `entities.delete` leaves per-entity settings in the cache, resurrected on recreation | `core/entities.rs`, `core/settings.rs` | fixed in `d018847` (rebased; test conflict resolved) |
