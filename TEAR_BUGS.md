@@ -48,11 +48,11 @@ merged) into this one.
 
 | # | Bug | File | Status |
 |---|---|---|---|
-| 28 | `PUT /project/{id}` partially commits the rename when the entity update fails | `web/routes/admin.rs` | open |
-| 29 | `PUT /entity/{id}` partially commits the rename when membership update fails | `web/routes/admin.rs` | open |
+| 28 | `PUT /project/{id}` partially commits the rename when the entity update fails | `web/routes/admin.rs` | fixed in `0aecece` (rebased; worktree reused) |
+| 29 | `PUT /entity/{id}` partially commits the rename when membership update fails | `web/routes/admin.rs` | fixed in `326eec9` (rebased; worktree reused) |
 | 30 | Invalid username on `POST /user` returns 500 instead of 400 | `web/routes/admin.rs` | fixed in `7e16d15` (rebased; worktree reused) |
 | 31 | Invalid username on `POST /auth/setup` returns 500 instead of 400 | `web/routes/auth.rs` | fixed in `8513de1` (rebased; worktree reused) |
-| 32 | Revoking sessions of a missing user returns 200 instead of 404 | `web/routes/admin.rs` | open |
+| 32 | Revoking sessions of a missing user returns 200 instead of 404 | `web/routes/admin.rs` | fixed in `131354c` (rebased; worktree reused) |
 | 33 | Deleting a missing team returns 200 instead of 404 | `web/routes/admin.rs` | open |
 | 34 | `POST /entity` response drops the memberships just created | `web/routes/admin.rs` | open |
 | 35 | Password reset for a missing user returns 400 instead of 404 | `web/routes/admin.rs` | open |
