@@ -173,9 +173,9 @@ struct RegistrationRequest {
     #[serde(default)]
     application_type: Option<String>,
     #[serde(default)]
-    grant_types: Vec<String>,
+    grant_types: Option<Vec<String>>,
     #[serde(default)]
-    response_types: Vec<String>,
+    response_types: Option<Vec<String>>,
     #[serde(default)]
     token_endpoint_auth_method: Option<String>,
 }
@@ -245,10 +245,16 @@ async fn register(State(state): State<RouterState>, Json(request): Json<Registra
     if request.application_type.as_deref().is_some_and(|kind| kind != "native" && kind != "web") {
         return oauth_error("invalid_client_metadata", "Unknown application type", StatusCode::BAD_REQUEST);
     }
-    if request.grant_types.iter().any(|grant| grant != "authorization_code" && grant != "refresh_token") {
+    if request.grant_types.as_ref().is_some_and(|grants| grants.is_empty()) {
+        return oauth_error("invalid_request", "grant_types must not be empty", StatusCode::BAD_REQUEST);
+    }
+    if request.response_types.as_ref().is_some_and(|responses| responses.is_empty()) {
+        return oauth_error("invalid_request", "response_types must not be empty", StatusCode::BAD_REQUEST);
+    }
+    if request.grant_types.iter().flatten().any(|grant| grant != "authorization_code" && grant != "refresh_token") {
         return oauth_error("invalid_client_metadata", "Unsupported grant type", StatusCode::BAD_REQUEST);
     }
-    if request.response_types.iter().any(|response| response != "code") {
+    if request.response_types.iter().flatten().any(|response| response != "code") {
         return oauth_error("invalid_client_metadata", "Unsupported response type", StatusCode::BAD_REQUEST);
     }
 

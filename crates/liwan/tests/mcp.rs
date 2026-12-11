@@ -584,6 +584,31 @@ async fn dashboard_logout_disconnects_the_agent() {
 }
 
 #[tokio::test]
+async fn registration_rejects_empty_arrays_but_defaults_omitted_fields() {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+
+    // An explicitly empty array is a client asking for no grants or responses,
+    // not a request for the server defaults.
+    for body in [
+        json!({ "redirect_uris": [REDIRECT_URI], "grant_types": [] }),
+        json!({ "redirect_uris": [REDIRECT_URI], "response_types": [] }),
+        json!({ "redirect_uris": [REDIRECT_URI], "grant_types": [], "response_types": [] }),
+    ] {
+        let rejected = client.post("/oauth/register", body).await;
+        rejected.assert_status_bad_request();
+        assert_eq!(rejected.json::<Value>()["error"], "invalid_request");
+    }
+
+    let registered = client.post("/oauth/register", json!({ "redirect_uris": [REDIRECT_URI] })).await;
+    registered.assert_status(StatusCode::CREATED);
+    let registered = registered.json::<Value>();
+    assert_eq!(registered["grant_types"], json!(["authorization_code", "refresh_token"]));
+    assert_eq!(registered["response_types"], json!(["code"]));
+}
+
+#[tokio::test]
 async fn storage_rejects_replayed_codes_and_revoked_sessions() {
     let app = common::app();
     let oauth = &app.oauth;
