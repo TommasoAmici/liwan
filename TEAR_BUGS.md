@@ -50,8 +50,8 @@ merged) into this one.
 |---|---|---|---|
 | 28 | `PUT /project/{id}` partially commits the rename when the entity update fails | `web/routes/admin.rs` | open |
 | 29 | `PUT /entity/{id}` partially commits the rename when membership update fails | `web/routes/admin.rs` | open |
-| 30 | Invalid username on `POST /user` returns 500 instead of 400 | `web/routes/admin.rs` | open |
-| 31 | Invalid username on `POST /auth/setup` returns 500 instead of 400 | `web/routes/auth.rs` | open |
+| 30 | Invalid username on `POST /user` returns 500 instead of 400 | `web/routes/admin.rs` | fixed in `7e16d15` (rebased; worktree reused) |
+| 31 | Invalid username on `POST /auth/setup` returns 500 instead of 400 | `web/routes/auth.rs` | fixed in `8513de1` (rebased; worktree reused) |
 | 32 | Revoking sessions of a missing user returns 200 instead of 404 | `web/routes/admin.rs` | open |
 | 33 | Deleting a missing team returns 200 instead of 404 | `web/routes/admin.rs` | open |
 | 34 | `POST /entity` response drops the memberships just created | `web/routes/admin.rs` | open |
