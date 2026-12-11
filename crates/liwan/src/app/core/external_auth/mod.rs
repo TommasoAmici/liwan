@@ -110,6 +110,7 @@ pub(super) struct ExternalIdentity {
 }
 
 const FLOW_LIFETIME: Duration = Duration::from_secs(10 * 60);
+const MAX_PENDING_FLOWS: usize = 256;
 const PROVIDER_CACHE_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
 /// A newly created provider authorization request.
@@ -356,10 +357,8 @@ impl LiwanExternalAuth {
         let mut flows = self.runtime.flows.lock().expect("external auth flow lock poisoned");
         let now = Instant::now();
         flows.retain(|_, flow| flow.expires_at > now);
-        if flows.len() >= 256
-            && let Some(oldest) = flows.iter().min_by_key(|(_, flow)| flow.expires_at).map(|(state, _)| state.clone())
-        {
-            flows.remove(&oldest);
+        if flows.len() >= MAX_PENDING_FLOWS {
+            bail!("too many pending external authentication flows");
         }
         flows.insert(
             authorization.state.clone(),
@@ -911,5 +910,76 @@ mod tests {
         assert!(validate::is_valid_username(&base));
         assert!(base.len() <= 48);
         assert!(validate::is_valid_username(&format!("{base}-12345678")));
+    }
+
+    async fn mock_oidc_provider() -> anyhow::Result<(String, tokio::task::JoinHandle<()>)> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let issuer = format!("http://{}", listener.local_addr()?);
+        let metadata_issuer = issuer.clone();
+        let router = axum::Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                axum::routing::get(move || {
+                    let issuer = metadata_issuer.clone();
+                    async move {
+                        axum::Json(serde_json::json!({
+                            "issuer": issuer,
+                            "authorization_endpoint": format!("{issuer}/authorize"),
+                            "token_endpoint": format!("{issuer}/token"),
+                            "jwks_uri": format!("{issuer}/jwks"),
+                            "response_types_supported": ["code"],
+                            "subject_types_supported": ["public"],
+                            "id_token_signing_alg_values_supported": ["RS256"],
+                            "token_endpoint_auth_methods_supported": ["client_secret_basic"]
+                        }))
+                    }
+                }),
+            )
+            .route("/jwks", axum::routing::get(|| async { axum::Json(serde_json::json!({ "keys": [] })) }));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        Ok((issuer, server))
+    }
+
+    #[tokio::test]
+    async fn full_flow_cap_keeps_oldest_unexpired_flow() {
+        let (issuer, server) = mock_oidc_provider().await.unwrap();
+        let settings = ExternalAuthSettings {
+            enabled: true,
+            provider: ExternalAuthProvider::Oidc,
+            display_name: "Company".to_string(),
+            client_id: "client-id".to_string(),
+            client_secret: Some("secret".to_string()),
+            issuer_url: Some(issuer),
+            allowed_domain: None,
+            tenant_id: None,
+            allow_user_creation: false,
+            allow_session_reuse: true,
+            default_team_id: None,
+            group_team_mappings: vec![],
+            additional_scopes: String::new(),
+            group_claim_name: String::new(),
+        };
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.external_auth.update_settings(&settings).await.unwrap();
+
+        let mut oldest_state = None;
+        for _ in 0..256 {
+            let start = app.external_auth.begin("/settings".to_string()).await.unwrap();
+            if oldest_state.is_none() {
+                oldest_state = Some(start.state);
+            }
+        }
+        let oldest_state = oldest_state.unwrap();
+        assert!(app.external_auth.runtime.flows.lock().unwrap().contains_key(&oldest_state));
+
+        let overflow = app.external_auth.begin("/settings".to_string()).await;
+        assert!(overflow.is_err(), "starting a flow at the cap must be rejected");
+        assert!(
+            app.external_auth.runtime.flows.lock().unwrap().contains_key(&oldest_state),
+            "the oldest unexpired flow must survive the cap"
+        );
+        server.abort();
     }
 }
