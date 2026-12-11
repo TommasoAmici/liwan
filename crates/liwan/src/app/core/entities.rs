@@ -101,7 +101,10 @@ impl LiwanEntities {
         tx.execute("delete from api_key_entities where entity_id = ?", rusqlite::params![id])?;
         tx.execute("delete from team_entities where entity_id = ?", [id])?;
         tx.execute("delete from entity_settings where entity_id = ?", rusqlite::params![id])?;
-        tx.execute("delete from entities where id = ?", rusqlite::params![id])?;
+        let deleted = tx.execute("delete from entities where id = ?", rusqlite::params![id])?;
+        if deleted == 0 {
+            bail!("entity not found: {id}");
+        }
         tx.execute("delete from project_entities where entity_id = ?", rusqlite::params![id])?;
         tx.commit()?;
         self.existing.remove(id);
@@ -240,5 +243,14 @@ mod tests {
         // Recreating an entity with the same id must not resurrect the old overrides.
         app.entities.create(&models::Entity { id: "e".into(), display_name: "e".into() }, &[]).unwrap();
         assert_eq!(app.settings.entity("e").track_sessions, None);
+    }
+
+    #[test]
+    fn delete_rejects_a_missing_entity() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        app.entities.create(&models::Entity { id: "e".into(), display_name: "e".into() }, &[]).unwrap();
+
+        assert!(app.entities.delete("missing").is_err());
+        assert_eq!(app.entities.all().unwrap().len(), 1);
     }
 }

@@ -175,7 +175,10 @@ impl LiwanProjects {
         tx.execute("delete from funnels where project_id = ?", rusqlite::params![id])?;
         tx.execute("delete from api_key_projects where project_id = ?", rusqlite::params![id])?;
         tx.execute("delete from team_projects where project_id = ?", [id])?;
-        tx.execute("delete from projects where id = ?", rusqlite::params![id])?;
+        let deleted = tx.execute("delete from projects where id = ?", rusqlite::params![id])?;
+        if deleted == 0 {
+            bail!("project not found: {id}");
+        }
         tx.execute("delete from project_entities where project_id = ?", rusqlite::params![id])?;
         tx.commit()?;
         Ok(())
@@ -320,5 +323,13 @@ mod tests {
         app.projects.update_entities("p", &["e".into(), "e".into()]).unwrap();
 
         assert_eq!(app.projects.entity_ids("p").unwrap(), ["e"]);
+    }
+
+    #[test]
+    fn delete_rejects_a_missing_project() {
+        let app = app_with_projects(&["p"]);
+
+        assert!(app.projects.delete("missing").is_err());
+        assert_eq!(listed(&app), ["p"]);
     }
 }
