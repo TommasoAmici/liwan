@@ -426,6 +426,11 @@ const MAX_VISITOR_SCOPE: usize = 4096;
 /// common path looks back a session's length from each changed visitor. A gap
 /// longer than that stays null, which every report already treats like a gap
 /// longer than 30 minutes (`SESSION_DURATION_SQL`).
+///
+/// A session can outlive that fixed lookback when pageviews are closer than 30
+/// minutes apart: the row just inside the window still has a valid predecessor
+/// just outside it. Its stored interval must survive the recompute, since only
+/// the appended pageviews (or a retention delete) invalidate an interval.
 fn update_event_times(
     conn: &Connection,
     from_time: Timestamp,
@@ -468,7 +473,7 @@ fn update_changed_visitors(
     let sql = format!("--sql
         with
             filtered_events as (
-                select rowid, entity_id, visitor_group_id, created_at
+                select rowid, entity_id, visitor_group_id, created_at, time_from_last_event
                 from events
                 where event = 'pageview'
                     and track_sessions
@@ -479,7 +484,15 @@ fn update_changed_visitors(
             cte as (
                 select
                     rowid,
-                    created_at - lag(created_at) over (partition by entity_id, visitor_group_id order by created_at, rowid) as time_from_last_event,
+                    -- The first row in the window has no lag inside it, but its
+                    -- predecessor may be an older pageview just outside the
+                    -- lookback. Keep its stored interval instead of clearing it;
+                    -- a new pageview can only be a predecessor if it is inside
+                    -- the window, and a deleted one is cleared by retention.
+                    coalesce(
+                        created_at - lag(created_at) over (partition by entity_id, visitor_group_id order by created_at, rowid),
+                        time_from_last_event
+                    ) as time_from_last_event,
                     lead(created_at) over (partition by entity_id, visitor_group_id order by created_at, rowid) - created_at as time_to_next_event
                 from filtered_events
             )
@@ -514,14 +527,19 @@ fn update_entity_events(
     let sql = format!("--sql
         with
             filtered_events as (
-                select rowid, entity_id, visitor_group_id, created_at
+                select rowid, entity_id, visitor_group_id, created_at, time_from_last_event
                 from events
                 where event = 'pageview' and track_sessions and entity_id in ({entity_vars}) and created_at >= ?::timestamp - interval '30 minutes'
             ),
             cte as (
                 select
                     rowid,
-                    created_at - lag(created_at) over (partition by entity_id, visitor_group_id order by created_at, rowid) as time_from_last_event,
+                    -- Same boundary case as the sparse path: a predecessor just
+                    -- outside the window still validates the stored interval.
+                    coalesce(
+                        created_at - lag(created_at) over (partition by entity_id, visitor_group_id order by created_at, rowid),
+                        time_from_last_event
+                    ) as time_from_last_event,
                     lead(created_at) over (partition by entity_id, visitor_group_id order by created_at, rowid) - created_at as time_to_next_event
                 from filtered_events
             )
@@ -784,6 +802,34 @@ mod tests {
         // A gap wider than the 30-minute session window is left null, which the
         // reports treat exactly like a gap longer than 30 minutes.
         assert_eq!(rows, vec![(None, None), (None, None)]);
+    }
+
+    #[test]
+    fn appending_after_a_long_session_preserves_earlier_intervals() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let first: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let second = first + SignedDuration::from_mins(25);
+        let third = second + SignedDuration::from_mins(11);
+
+        app.events.append(vec![event(first)].into_iter()).unwrap();
+        app.events.append(vec![event(second)].into_iter()).unwrap();
+        // The third pageview pushes `second` outside the fixed 30-minute
+        // lookback measured from the batch's first event (t=36 minutes).
+        app.events.append(vec![event(third)].into_iter()).unwrap();
+
+        let conn = app.events_conn().unwrap();
+        let rows = conn
+            .prepare("select epoch(time_from_last_event)::bigint, epoch(time_to_next_event)::bigint from events order by created_at")
+            .unwrap()
+            .query_map([], |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?)))
+            .unwrap()
+            .collect::<DuckResult<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![(None, Some(1500)), (Some(1500), Some(660)), (Some(660), None)],
+            "the 25-minute interval must survive even though its row is outside the recompute window"
+        );
     }
 
     #[test]
