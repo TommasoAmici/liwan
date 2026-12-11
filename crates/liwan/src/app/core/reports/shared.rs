@@ -127,7 +127,9 @@ pub(super) fn build_filter_clause(filters: &[DimensionFilter]) -> Result<(String
 					};
 
 					if inversed {
-						format!("not {sql}")
+						// `not (col ilike ?)` is NULL when col is NULL, so the row is dropped.
+						// `is not true` keeps the inversion but includes those rows.
+						format!("{sql} is not true")
 					} else {
 						sql.to_owned()
 					}
@@ -309,6 +311,36 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert_eq!(values, vec![1]);
+    }
+
+    #[test]
+    fn inversed_value_filters_include_null_columns() {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        for (inversed, expected) in [(false, vec![1]), (true, vec![2])] {
+            let filters = [DimensionFilter {
+                dimension: Dimension::Path,
+                key: None,
+                filter_type: FilterType::Equal,
+                inversed: Some(inversed),
+                strict: None,
+                value: Some("/a".into()),
+            }];
+            let (clause, params) = build_filter_clause(&filters).unwrap();
+            let query = format!(
+                "select id from (values
+                    (1, '/a'),
+                    (2, null)
+                 ) events(id, path) where true {clause} order by id"
+            );
+            let values = conn
+                .prepare(&query)
+                .unwrap()
+                .query_map(duckdb::params_from_iter(params), |row| row.get::<_, i32>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(values, expected);
+        }
     }
 
     #[test]
