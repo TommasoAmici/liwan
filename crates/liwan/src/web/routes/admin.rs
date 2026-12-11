@@ -566,6 +566,18 @@ async fn project_update_handler(
     Admin(_): Admin,
     Json(req): Json<UpdateProjectRequest>,
 ) -> ApiResult<impl IntoApiResponse> {
+    // Reject missing entities before writing the project info: the two updates
+    // are separate transactions, so a late failure would otherwise leave a
+    // renamed project with its old entity list.
+    if let Some(entities) = req.entities.as_ref() {
+        let lookup = app.app.clone();
+        let entities = entities.clone();
+        tokio::task::spawn_blocking(move || lookup.projects.validate_entities(&entities))
+            .await
+            .http_status(StatusCode::INTERNAL_SERVER_ERROR)?
+            .http_err("Failed to update project entities", StatusCode::BAD_REQUEST)?;
+    }
+
     if let Some(project) = req.project {
         let app = app.app.clone();
         let project_id = project_id.clone();

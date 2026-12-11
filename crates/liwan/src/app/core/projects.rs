@@ -34,6 +34,18 @@ impl LiwanProjects {
         Ok(())
     }
 
+    /// Check that every referenced entity exists before changing project info
+    pub fn validate_entities(&self, entity_ids: &[String]) -> Result<()> {
+        let conn = self.pool.get()?;
+        let mut exists = conn.prepare_cached("select 1 from entities where id = ? limit 1")?;
+        for entity_id in entity_ids {
+            if !exists.exists([entity_id])? {
+                bail!("entity not found: {entity_id}");
+            }
+        }
+        Ok(())
+    }
+
     /// Get all entities associated with a project
     pub fn entities(&self, project_id: &str) -> Result<Vec<models::Entity>> {
         let conn = self.pool.get()?;

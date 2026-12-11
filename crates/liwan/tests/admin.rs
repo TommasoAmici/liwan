@@ -433,6 +433,53 @@ async fn entity_update_keeps_display_name_when_projects_are_invalid() -> Result<
 }
 
 #[tokio::test]
+async fn failed_project_entity_update_leaves_project_info_unchanged() -> Result<()> {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    let cookies = common::login(&client, "admin", "testtest").await;
+    let headers = || vec![("cookie".to_string(), common::cookie_header(&cookies))];
+
+    app.projects.create(
+        &Project { id: "p".into(), display_name: "p".into(), visibility: ProjectVisibility::Private, secret: None },
+        &[],
+    )?;
+
+    client
+        .put_with_headers(
+            "/api/dashboard/project/p",
+            json!({
+                "project": {"displayName": "Hacked", "visibility": "private", "secret": null},
+                "entities": ["ghost"]
+            }),
+            headers(),
+        )
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+
+    assert_eq!(app.projects.get("p")?.display_name, "p");
+    assert!(app.projects.entity_ids("p")?.is_empty());
+
+    app.entities.create(&Entity { id: "real".into(), display_name: "Real".into() }, &[])?;
+    client
+        .put_with_headers(
+            "/api/dashboard/project/p",
+            json!({
+                "project": {"displayName": "Renamed", "visibility": "private", "secret": null},
+                "entities": ["real"]
+            }),
+            headers(),
+        )
+        .await
+        .assert_status_success();
+    assert_eq!(app.projects.get("p")?.display_name, "Renamed");
+    assert_eq!(app.projects.entity_ids("p")?, vec!["real"]);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn pruning_supports_dry_run_and_is_idempotent() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();
