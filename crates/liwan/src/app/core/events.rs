@@ -244,8 +244,7 @@ impl LiwanEvents {
                             e.fqdn is not distinct from x.fqdn and
                             e.path is not distinct from x.path and
                             e.time_to_next_event is null and
-                            e.created_at <= x.exited_at and
-                            e.created_at >= x.exited_at - interval '30 minutes'
+                            e.created_at <= x.exited_at
                         qualify row_number() over (partition by x.exit_idx order by e.created_at desc) = 1
                     )
                 update events
@@ -660,6 +659,35 @@ mod tests {
         );
         assert!(rows[0].is_none());
         assert!(rows[2].is_none());
+    }
+
+    #[test]
+    fn a_late_exit_is_capped_at_thirty_minutes_instead_of_dropped() {
+        let app = Liwan::new_memory(Config::default()).unwrap();
+        let created_at = Timestamp::now() - SignedDuration::from_hours(3);
+        app.events.append(vec![event(created_at)].into_iter()).unwrap();
+
+        let matched = app
+            .events
+            .update_exits(vec![EventExit {
+                entity_id: "entity-1".to_string(),
+                visitor_group_id: "visitor-1".to_string(),
+                event: "pageview".to_string(),
+                created_at: created_at + SignedDuration::from_hours(2),
+                fqdn: Some("example.com".to_string()),
+                path: Some("/docs".to_string()),
+            }])
+            .unwrap();
+        assert_eq!(matched, 1, "a late exit must still match its pageview");
+
+        let conn = app.events_conn().unwrap();
+        let exited_at: Option<SqlTimestamp> =
+            conn.query_row("select exited_at from events", [], |row| row.get(0)).unwrap();
+        assert_eq!(
+            exited_at.map(|value| value.0.as_millisecond()),
+            Some((created_at + SignedDuration::from_mins(30)).as_millisecond()),
+            "a late exit must be capped at thirty minutes after the pageview"
+        );
     }
 
     #[test]
