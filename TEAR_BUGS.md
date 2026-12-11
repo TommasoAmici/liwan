@@ -26,7 +26,7 @@ merged) into this one.
 | 13 | `entities.delete` leaves per-entity settings in the cache, resurrected on recreation | `core/entities.rs`, `core/settings.rs` | fixed in `d018847` (rebased; test conflict resolved) |
 | 14 | `users.update_password` leaves existing OAuth/MCP tokens valid | `core/users.rs` | open |
 | 15 | onboarding token stays valid after an account is created by another path | `core/onboarding.rs` | open |
-| 16 | `onboarding.complete_setup` holds the mutex across the caller's callback (reentrant deadlock) | `core/onboarding.rs` | open |
+| 16 | `onboarding.complete_setup` holds the mutex across the caller's callback (reentrant deadlock) | `core/onboarding.rs` | fixed in `d9d6c74` (rebased) |
 
 ## Confirmed by the auth and reports hunters
 
