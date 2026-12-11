@@ -31,7 +31,7 @@ pub struct LiwanEvents {
     custom_data: Arc<Mutex<HashMap<String, CustomData>>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PruneStats {
     pub total_events: u64,
     pub deleted_events: u64,
@@ -276,6 +276,40 @@ impl LiwanEvents {
             ..Default::default()
         };
 
+        // Count every field that would be cleared before the retention delete. An applied
+        // prune deletes old events first, so counting afterwards would report fewer fields
+        // than the dry run that previewed the same prune.
+        let utm_sql = "entity_id = ? and (utm_source is not null or utm_medium is not null or utm_campaign is not null or utm_content is not null or utm_term is not null)";
+        let geo_none_sql = "entity_id = ? and (country is not null or city is not null)";
+        let geo_country_sql = "entity_id = ? and city is not null";
+        let session_sql = "entity_id = ? and (time_from_last_event is not null or time_to_next_event is not null or exited_at is not null)";
+
+        if !settings.track_utm_params {
+            stats.cleared_utm_events =
+                count_rows(&conn, &format!("select count(*) from events where {utm_sql}"), params![entity_id])?;
+        }
+        match settings.track_geo {
+            GeoDetail::None => {
+                stats.cleared_geo_events = count_rows(
+                    &conn,
+                    &format!("select count(*) from events where {geo_none_sql}"),
+                    params![entity_id],
+                )?;
+            }
+            GeoDetail::Country => {
+                stats.cleared_geo_events = count_rows(
+                    &conn,
+                    &format!("select count(*) from events where {geo_country_sql}"),
+                    params![entity_id],
+                )?;
+            }
+            GeoDetail::City => {}
+        }
+        if !settings.track_sessions {
+            stats.cleared_session_events =
+                count_rows(&conn, &format!("select count(*) from events where {session_sql}"), params![entity_id])?;
+        }
+
         if let crate::app::models::DataRetention::Days(data_retention_days) = settings.data_retention {
             let cutoff = SqlTimestamp(
                 Timestamp::now()
@@ -294,51 +328,34 @@ impl LiwanEvents {
             }
         }
 
-        if !settings.track_utm_params {
-            let sql = "entity_id = ? and (utm_source is not null or utm_medium is not null or utm_campaign is not null or utm_content is not null or utm_term is not null)";
-            stats.cleared_utm_events =
-                count_rows(&conn, &format!("select count(*) from events where {sql}"), params![entity_id])?;
-            if !dry_run {
+        if !dry_run {
+            if !settings.track_utm_params {
                 conn.execute(
                     &format!(
-                        "update events set utm_source = null, utm_medium = null, utm_campaign = null, utm_content = null, utm_term = null where {sql}"
+                        "update events set utm_source = null, utm_medium = null, utm_campaign = null, utm_content = null, utm_term = null where {utm_sql}"
                     ),
                     params![entity_id],
                 )?;
             }
-        }
-
-        match settings.track_geo {
-            GeoDetail::None => {
-                let sql = "entity_id = ? and (country is not null or city is not null)";
-                stats.cleared_geo_events =
-                    count_rows(&conn, &format!("select count(*) from events where {sql}"), params![entity_id])?;
-                if !dry_run {
+            match settings.track_geo {
+                GeoDetail::None => {
                     conn.execute(
-                        &format!("update events set country = null, city = null where {sql}"),
+                        &format!("update events set country = null, city = null where {geo_none_sql}"),
                         params![entity_id],
                     )?;
                 }
-            }
-            GeoDetail::Country => {
-                let sql = "entity_id = ? and city is not null";
-                stats.cleared_geo_events =
-                    count_rows(&conn, &format!("select count(*) from events where {sql}"), params![entity_id])?;
-                if !dry_run {
-                    conn.execute(&format!("update events set city = null where {sql}"), params![entity_id])?;
+                GeoDetail::Country => {
+                    conn.execute(
+                        &format!("update events set city = null where {geo_country_sql}"),
+                        params![entity_id],
+                    )?;
                 }
+                GeoDetail::City => {}
             }
-            GeoDetail::City => {}
-        }
-
-        if !settings.track_sessions {
-            let sql = "entity_id = ? and (time_from_last_event is not null or time_to_next_event is not null or exited_at is not null)";
-            stats.cleared_session_events =
-                count_rows(&conn, &format!("select count(*) from events where {sql}"), params![entity_id])?;
-            if !dry_run {
+            if !settings.track_sessions {
                 conn.execute(
                     &format!(
-                        "update events set time_from_last_event = null, time_to_next_event = null, exited_at = null where {sql}"
+                        "update events set time_from_last_event = null, time_to_next_event = null, exited_at = null where {session_sql}"
                     ),
                     params![entity_id],
                 )?;
@@ -774,6 +791,46 @@ mod tests {
         let stats = app.events.prune_entity("entity-1", &settings, false).unwrap();
         assert_eq!(stats.deleted_events, 1);
         assert!(!app.events.custom_data(&entities).unwrap().events);
+    }
+
+    #[test]
+    fn prune_dry_run_stats_match_applied_stats() {
+        use crate::app::models::{DataRetention, GeoDetail, ResolvedCollectionSettings, VisitorGroupMode};
+
+        let settings = ResolvedCollectionSettings {
+            visitor_group_mode: VisitorGroupMode::Accurate,
+            track_sessions: false,
+            track_utm_params: false,
+            track_geo: GeoDetail::None,
+            data_retention: DataRetention::Days(std::num::NonZeroU32::new(1).unwrap()),
+            allowed_hostnames: Vec::new(),
+            ingest_drop_rules: Vec::new(),
+        };
+        let mut old = event(Timestamp::now() - SignedDuration::from_hours(48));
+        old.utm_source = Some("google".into());
+        old.country = Some("US".into());
+
+        let dry_app = Liwan::new_memory(Config::default()).unwrap();
+        let applied_app = Liwan::new_memory(Config::default()).unwrap();
+        for app in [&dry_app, &applied_app] {
+            app.events.append(vec![old.clone()].into_iter()).unwrap();
+            app.events_conn().unwrap().execute("update events set exited_at = created_at", []).unwrap();
+        }
+
+        let dry_stats = dry_app.events.prune_entity("entity-1", &settings, true).unwrap();
+        let applied_stats = applied_app.events.prune_entity("entity-1", &settings, false).unwrap();
+
+        assert_eq!(dry_stats.deleted_events, 1);
+        assert_eq!(dry_stats.cleared_utm_events, 1);
+        assert_eq!(dry_stats.cleared_geo_events, 1);
+        assert_eq!(dry_stats.cleared_session_events, 1);
+        assert_eq!(applied_stats, dry_stats, "a dry run must report the same stats as an applied prune");
+
+        let remaining = |app: &Liwan| -> u64 {
+            app.events_conn().unwrap().query_row("select count(*) from events", [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(remaining(&dry_app), 1, "a dry run must not mutate events");
+        assert_eq!(remaining(&applied_app), 0, "an applied prune must still delete old events");
     }
 
     #[test]
