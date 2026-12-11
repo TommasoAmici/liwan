@@ -113,33 +113,35 @@ pub(super) fn build_filter_clause(filters: &[DimensionFilter]) -> Result<(String
 					params.push(value);
 
 					let strict = filter.strict.unwrap_or(false);
-
-					let sql = match (filter_type, strict) {
-						(FilterType::Equal, false) => "ilike ?",
-						(FilterType::Equal, true) => "like ?",
-						(FilterType::Contains, false) => "ilike '%' || ? || '%'",
-						(FilterType::Contains, true) => "like '%' || ? || '%'",
-						(FilterType::StartsWith, false) => "ilike ? || '%'",
-						(FilterType::StartsWith, true) => "like ? || '%'",
-						(FilterType::EndsWith, false) => "ilike '%' || ?",
-						(FilterType::EndsWith, true) => "like '%' || ?",
+					// `like` and `ilike` turn '%' and '_' into wildcards. Strict filters
+					// match their value literally, so use comparisons and string
+					// functions that take the column as an argument instead. As before,
+					// non-strict filters are case-insensitive and strict ones are not.
+					let mut sql = match (filter_type, strict) {
+						(FilterType::Equal, false) => "{col} ilike ?".to_owned(),
+						(FilterType::Equal, true) => "{col} = ?".to_owned(),
+						(FilterType::Contains, false) => "{col} ilike '%' || ? || '%'".to_owned(),
+						(FilterType::Contains, true) => "strpos({col}, ?) > 0".to_owned(),
+						(FilterType::StartsWith, false) => "{col} ilike ? || '%'".to_owned(),
+						(FilterType::StartsWith, true) => "starts_with({col}, ?)".to_owned(),
+						(FilterType::EndsWith, false) => "{col} ilike '%' || ?".to_owned(),
+						(FilterType::EndsWith, true) => "ends_with({col}, ?)".to_owned(),
 						_ => bail!("Invalid filter type for value"),
 					};
 
 					if inversed {
-						// `not (col ilike ?)` is NULL when col is NULL, so the row is dropped.
+						// A NULL column makes the predicate NULL, so the row is dropped.
 						// `is not true` keeps the inversion but includes those rows.
-						format!("{sql} is not true")
-					} else {
-						sql.to_owned()
+						sql = format!("{sql} is not true");
 					}
+					sql
 				}
-				(None, FilterType::IsNull, false) => "is null".into(),
-				(None, FilterType::IsNull, true) => "is not null".into(),
-				(None, FilterType::IsTrue, false) => "is true".into(),
-				(None, FilterType::IsTrue, true) => "is not true".into(),
-				(None, FilterType::IsFalse, false) => "is false".into(),
-				(None, FilterType::IsFalse, true) => "is not false".into(),
+				(None, FilterType::IsNull, false) => "{col} is null".into(),
+				(None, FilterType::IsNull, true) => "{col} is not null".into(),
+				(None, FilterType::IsTrue, false) => "{col} is true".into(),
+				(None, FilterType::IsTrue, true) => "{col} is not true".into(),
+				(None, FilterType::IsFalse, false) => "{col} is false".into(),
+				(None, FilterType::IsFalse, true) => "{col} is not false".into(),
 				_ => bail!("Invalid filter type for value"),
 			};
 
@@ -155,39 +157,42 @@ pub(super) fn build_filter_clause(filters: &[DimensionFilter]) -> Result<(String
 				bail!("Invalid filter type for string dimension");
 			}
 
+			let with_column = |column: &str| filter_value.replace("{col}", column);
 			Ok(match filter.dimension {
-				Dimension::Url => format!("concat(fqdn, path) {filter_value}"),
+				Dimension::Url => with_column("concat(fqdn, path)"),
 				Dimension::UrlEntry => format!(
-					"(time_from_last_event is null or time_from_last_event > {SESSION_DURATION_SQL}) and concat(fqdn, path) {filter_value}"
+					"(time_from_last_event is null or time_from_last_event > {SESSION_DURATION_SQL}) and {}",
+					with_column("concat(fqdn, path)")
 				),
 				Dimension::UrlExit => format!(
-					"(time_to_next_event is null or time_to_next_event > {SESSION_DURATION_SQL}) and concat(fqdn, path) {filter_value}"
+					"(time_to_next_event is null or time_to_next_event > {SESSION_DURATION_SQL}) and {}",
+					with_column("concat(fqdn, path)")
 				),
-				Dimension::Path => format!("path {filter_value}"),
-				Dimension::Fqdn => format!("fqdn {filter_value}"),
-				Dimension::Referrer => format!("referrer {filter_value}"),
-				Dimension::Platform => format!("platform {filter_value}"),
-				Dimension::Browser => format!("browser {filter_value}"),
-				Dimension::Mobile => format!("mobile {filter_value}"),
-				Dimension::Country => format!("country {filter_value}"),
-				Dimension::City => format!("city {filter_value}"),
-				Dimension::UtmSource => format!("utm_source {filter_value}"),
-				Dimension::UtmMedium => format!("utm_medium {filter_value}"),
-				Dimension::UtmCampaign => format!("utm_campaign {filter_value}"),
-				Dimension::UtmContent => format!("utm_content {filter_value}"),
-				Dimension::UtmTerm => format!("utm_term {filter_value}"),
-				Dimension::ScreenWidth => format!("screen_width {filter_value}"),
-				Dimension::Orientation => format!("orientation {filter_value}"),
+				Dimension::Path => with_column("path"),
+				Dimension::Fqdn => with_column("fqdn"),
+				Dimension::Referrer => with_column("referrer"),
+				Dimension::Platform => with_column("platform"),
+				Dimension::Browser => with_column("browser"),
+				Dimension::Mobile => with_column("mobile"),
+				Dimension::Country => with_column("country"),
+				Dimension::City => with_column("city"),
+				Dimension::UtmSource => with_column("utm_source"),
+				Dimension::UtmMedium => with_column("utm_medium"),
+				Dimension::UtmCampaign => with_column("utm_campaign"),
+				Dimension::UtmContent => with_column("utm_content"),
+				Dimension::UtmTerm => with_column("utm_term"),
+				Dimension::ScreenWidth => with_column("screen_width"),
+				Dimension::Orientation => with_column("orientation"),
 				Dimension::Property if filter.filter_type == FilterType::IsNull => format!(
 					"map_contains(properties, ?) is {}true",
 					if filter.inversed.unwrap_or(false) { "" } else { "not " }
 				),
 				Dimension::Property if filter.inversed.unwrap_or(false) => {
 					// A missing key or NULL properties map yields NULL from map_extract_value.
-					// `not (null ilike ?)` is NULL and would drop the event; treat it as a match.
-					format!("coalesce(map_extract_value(properties, ?) {filter_value}, true)")
+					// Inverting a NULL predicate would drop the event; treat it as a match.
+					format!("coalesce({}, true)", with_column("map_extract_value(properties, ?)"))
 				}
-				Dimension::Property => format!("map_extract_value(properties, ?) {filter_value}"),
+				Dimension::Property => with_column("map_extract_value(properties, ?)"),
 			})
 		})
 		.collect::<Result<Vec<String>>>()?;
@@ -340,6 +345,42 @@ mod tests {
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
             assert_eq!(values, expected);
+        }
+    }
+
+    #[test]
+    fn strict_value_filters_treat_wildcards_as_literals() {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        for (filter_type, value, expected) in [
+            (FilterType::Equal, "/100%", vec![1]),
+            (FilterType::Contains, "%", vec![1]),
+            (FilterType::Contains, "_", vec![3, 5]),
+            (FilterType::StartsWith, "/100%", vec![1]),
+            (FilterType::EndsWith, "%", vec![1]),
+            (FilterType::EndsWith, "_", vec![5]),
+        ] {
+            let filters = [DimensionFilter {
+                dimension: Dimension::Path,
+                key: None,
+                filter_type,
+                inversed: None,
+                strict: Some(true),
+                value: Some(value.into()),
+            }];
+            let (clause, params) = build_filter_clause(&filters).unwrap();
+            let query = format!(
+                "select id from (values
+                    (1, '/100%'), (2, '/100USD'), (3, '/100_X'), (4, '/100XYZ'), (5, '/100_')
+                 ) events(id, path) where true {clause} order by id"
+            );
+            let values = conn
+                .prepare(&query)
+                .unwrap()
+                .query_map(duckdb::params_from_iter(params), |row| row.get::<_, i32>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(values, expected, "{filter_type:?} with literal {value:?}");
         }
     }
 
