@@ -92,6 +92,28 @@ pub fn online_users_by_page(conn: &DuckDBConn, entities: &[String]) -> Result<Ve
     Ok(pages.collect::<duckdb::Result<_>>()?)
 }
 
+/// Apply the no-data defaults and sample minimums shared by every range.
+fn apply_sample_defaults(
+    mut stats: ReportStats,
+    event: &str,
+    bounce_samples: u64,
+    time_samples: u64,
+    limits: &LimitsConfig,
+) -> ReportStats {
+    // Empty ranges retain the single-range aggregate defaults when thresholds are disabled.
+    if event == "pageview" {
+        stats.bounce_rate = stats.bounce_rate.or(Some(1.0));
+        stats.avg_time_on_site = stats.avg_time_on_site.or(Some(0.0));
+    }
+    if bounce_samples < limits.report_min_bounce_rate_sessions {
+        stats.bounce_rate = None;
+    }
+    if time_samples < limits.report_min_avg_time_on_site_samples {
+        stats.avg_time_on_site = None;
+    }
+    stats
+}
+
 /// Build all range summaries in one query.
 pub fn overall_stats(
     conn: &DuckDBConn,
@@ -102,7 +124,8 @@ pub fn overall_stats(
     limits: &LimitsConfig,
 ) -> Result<Vec<ReportStats>> {
     if entities.is_empty() || ranges.is_empty() {
-        return Ok(vec![ReportStats::default(); ranges.len()]);
+        let stats = apply_sample_defaults(ReportStats::default(), event, 0, 0, limits);
+        return Ok(vec![stats; ranges.len()]);
     }
 
     let entity_vars = repeat_vars(entities.len());
@@ -184,7 +207,7 @@ pub fn overall_stats(
     let mut rows = stmt.query(duckdb::params_from_iter(params))?;
     let mut reports = Vec::with_capacity(ranges.len());
     while let Some(row) = rows.next()? {
-        let mut stats = ReportStats {
+        let stats = ReportStats {
             total_views: row.get(0)?,
             unique_visitors: row.get(1)?,
             bounce_rate: row.get(2)?,
@@ -192,18 +215,7 @@ pub fn overall_stats(
         };
         let bounce_samples: u64 = row.get(4)?;
         let time_samples: u64 = row.get(5)?;
-        // Empty ranges retain the single-range aggregate defaults when thresholds are disabled.
-        if event == "pageview" {
-            stats.bounce_rate = stats.bounce_rate.or(Some(1.0));
-            stats.avg_time_on_site = stats.avg_time_on_site.or(Some(0.0));
-        }
-        if bounce_samples < limits.report_min_bounce_rate_sessions {
-            stats.bounce_rate = None;
-        }
-        if time_samples < limits.report_min_avg_time_on_site_samples {
-            stats.avg_time_on_site = None;
-        }
-        reports.push(stats);
+        reports.push(apply_sample_defaults(stats, event, bounce_samples, time_samples, limits));
     }
     Ok(reports)
 }
@@ -258,6 +270,33 @@ mod tests {
             .remove(0);
         assert_eq!(stats.bounce_rate, None);
         assert_eq!(stats.avg_time_on_site, None);
+    }
+
+    #[test]
+    fn overall_stats_empty_entities_match_no_data_defaults() {
+        let app = Liwan::new_memory(Config::default()).expect("failed to create app");
+        let conn = app.events_conn().expect("failed to get event connection");
+        let now = Timestamp::now();
+        let ranges = [DateRange { start: now - jiff::SignedDuration::from_mins(5), end: now }];
+        let limits = LimitsConfig {
+            report_min_bounce_rate_sessions: 0,
+            report_min_avg_time_on_site_samples: 0,
+            ..Default::default()
+        };
+
+        let empty_entities = overall_stats(&conn, &[], "pageview", &ranges, &[], &limits)
+            .expect("failed to build stats for empty entities")
+            .remove(0);
+        let no_events = overall_stats(&conn, &["entity-1".to_string()], "pageview", &ranges, &[], &limits)
+            .expect("failed to build stats for entity without events")
+            .remove(0);
+
+        assert_eq!(empty_entities.total_views, no_events.total_views);
+        assert_eq!(empty_entities.unique_visitors, no_events.unique_visitors);
+        assert_eq!(empty_entities.bounce_rate, no_events.bounce_rate);
+        assert_eq!(empty_entities.avg_time_on_site, no_events.avg_time_on_site);
+        assert_eq!(empty_entities.bounce_rate, Some(1.0));
+        assert_eq!(empty_entities.avg_time_on_site, Some(0.0));
     }
 
     #[test]
