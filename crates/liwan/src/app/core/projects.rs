@@ -154,12 +154,15 @@ impl LiwanProjects {
         let mut stmt = conn.prepare_cached(
             "update projects set display_name = :display_name, visibility = :visibility, secret = :secret where id = :id",
         )?;
-        stmt.execute(rusqlite::named_params! {
+        let changed = stmt.execute(rusqlite::named_params! {
             ":display_name": project.display_name,
             ":visibility": project.visibility,
             ":secret": project.secret,
             ":id": project.id,
         })?;
+        if changed == 0 {
+            bail!("project not found: {}", project.id);
+        }
         Ok(project.clone())
     }
 
@@ -295,5 +298,17 @@ mod tests {
             assert!(app.projects.reorder(&project_ids).is_err(), "{project_ids:?}");
             assert_eq!(listed(&app), ["c", "a", "b"], "order changed by {project_ids:?}");
         }
+    }
+
+    #[test]
+    fn update_rejects_a_missing_project() {
+        let app = app_with_projects(&["a"]);
+        let missing = models::Project {
+            id: "missing".into(),
+            display_name: "missing".into(),
+            visibility: ProjectVisibility::Private,
+            secret: None,
+        };
+        assert!(app.projects.update(&missing).is_err());
     }
 }
