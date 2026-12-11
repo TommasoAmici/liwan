@@ -20,7 +20,7 @@ use crate::{
         },
         reports::{Dimension, Metric},
     },
-    utils::validate::{can_enumerate_project, can_view_project},
+    utils::validate::{can_enumerate_project, can_view_project, is_valid_username},
     web::{
         RouterState,
         session::{Admin, MaybeAuth},
@@ -513,6 +513,9 @@ async fn create_user(
 ) -> ApiResult<impl IntoApiResponse> {
     if params.password.len() < PASSWORD_MIN_LENGTH {
         http_bail!(StatusCode::BAD_REQUEST, "password must be at least 8 characters long");
+    }
+    if !is_valid_username(&params.username) {
+        http_bail!(StatusCode::BAD_REQUEST, "invalid username");
     }
 
     let app = app.app.clone();

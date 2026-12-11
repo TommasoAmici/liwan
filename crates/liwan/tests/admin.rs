@@ -269,6 +269,28 @@ async fn admin_cannot_delete_self_using_different_casing() -> Result<()> {
 }
 
 #[tokio::test]
+async fn create_user_rejects_invalid_username() -> Result<()> {
+    let app = common::app();
+    let (tx, _rx) = common::events();
+    let client = common::TestClient::new(app.clone(), tx);
+    app.users.create("admin", "testtest", UserRole::Admin)?;
+    let cookies = common::login(&client, "admin", "testtest").await;
+    let headers = vec![("cookie".to_string(), common::cookie_header(&cookies))];
+
+    client
+        .post_with_headers(
+            "/api/dashboard/user",
+            json!({"username": "a", "password": "password123", "role": "user"}),
+            headers,
+        )
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    assert!(app.users.get("a").is_err());
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn relationship_updates_are_atomic() -> Result<()> {
     let app = common::app();
     let (tx, _rx) = common::events();
