@@ -113,10 +113,9 @@ const FOOTER_LINKS_PLACEHOLDER: &str = "<!-- LIWAN_FOOTER_LINKS -->";
 
 pub(crate) const DEFAULT_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://icons.duckduckgo.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
-/// Add a hash for every inline script in the rendered page so the dashboard
-/// keeps working without allowing arbitrary inline JavaScript.
-fn content_security_policy(html: &str) -> String {
-    let hashes = inline_script_hashes(html);
+/// Build the policy with hashes for every inline script the dashboard can
+/// execute, without allowing arbitrary inline JavaScript.
+fn content_security_policy(hashes: &[String]) -> String {
     if hashes.is_empty() {
         return DEFAULT_CONTENT_SECURITY_POLICY.to_string();
     }
@@ -273,6 +272,36 @@ struct RenderedPage {
 static RENDERED_HTML: LazyLock<RwLock<HashMap<String, Arc<RenderedPage>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
+static DASHBOARD_SCRIPT_HASHES: LazyLock<RwLock<HashMap<String, Arc<Vec<String>>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Collect inline script hashes from every dashboard page, not just the page
+/// being rendered. The client router runs the destination page's inline
+/// scripts under the CSP of the page loaded first, so a page's policy must
+/// allow the scripts of every page it can navigate to.
+fn dashboard_script_hashes(config: &Config) -> Result<Arc<Vec<String>>, StatusCode> {
+    let key = render_key("", config)?;
+    if let Some(hashes) = DASHBOARD_SCRIPT_HASHES.read().expect("script hash cache poisoned").get(&key) {
+        return Ok(hashes.clone());
+    }
+
+    let mut hashes = Vec::new();
+    for path in Files::iter() {
+        if !path.ends_with(".html") {
+            continue;
+        }
+        let Some(content) = Files::get(&path) else { continue };
+        let body = render_body(&content, config)?;
+        hashes.extend(inline_script_hashes(&body));
+    }
+    hashes.sort();
+    hashes.dedup();
+
+    let hashes = Arc::new(hashes);
+    DASHBOARD_SCRIPT_HASHES.write().expect("script hash cache poisoned").insert(key, hashes.clone());
+    Ok(hashes)
+}
+
 /// Render an embedded HTML page once per path and config and remember its body,
 /// ETag, and CSP. The config is part of the key so two apps in one process
 /// (tests) cannot serve each other's rendering.
@@ -312,6 +341,14 @@ fn html_config_json(config: &Config) -> Result<String, StatusCode> {
 }
 
 fn render_html(content: &rust_embed::EmbeddedFile, config: &Config) -> Result<RenderedPage, StatusCode> {
+    let body = render_body(content, config)?;
+    let hashes = dashboard_script_hashes(config)?;
+    let csp = content_security_policy(&hashes);
+    let hash = blake3::hash(body.as_bytes()).to_hex().to_string();
+    Ok(RenderedPage { body: body.into_bytes(), etag: hash, csp })
+}
+
+fn render_body(content: &rust_embed::EmbeddedFile, config: &Config) -> Result<String, StatusCode> {
     let html = std::str::from_utf8(&content.data).map_err(|err| {
         tracing::error!("failed to read embedded HTML as UTF-8: {err}");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -329,10 +366,7 @@ fn render_html(content: &rust_embed::EmbeddedFile, config: &Config) -> Result<Re
             .replace("url=/", &format!("url={base_path}/"))
             .replace("url(\"/_assets/", &format!("url(\"{base_path}/_assets/"))
     };
-    let body = inject_custom_html(body, config);
-    let csp = content_security_policy(&body);
-    let hash = blake3::hash(body.as_bytes()).to_hex().to_string();
-    Ok(RenderedPage { body: body.into_bytes(), etag: hash, csp })
+    Ok(inject_custom_html(body, config))
 }
 
 fn footer_links_html(config: &Config) -> String {
@@ -560,7 +594,7 @@ mod tests {
     #[test]
     fn csp_hashes_inline_scripts_without_allowing_unsafe_inline_scripts() {
         let html = r#"<script>alert(1)</script><script src="/app.js"></script><script type="application/json">{"a":1}</script>"#;
-        let csp = content_security_policy(html);
+        let csp = content_security_policy(&inline_script_hashes(html));
         let script_src = csp.split(';').map(str::trim).find(|directive| directive.starts_with("script-src")).unwrap();
 
         assert_eq!(
